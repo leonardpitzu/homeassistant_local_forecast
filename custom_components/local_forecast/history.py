@@ -10,16 +10,17 @@ lowest raw temperature reading: the models work on hourly means, but the card's
 "today" shows the real measured peak.
 
 Thirty days are kept (features.HISTORY_HOURS) and persisted, so a restart
-loses nothing.  The recorder's long-term statistics (hourly mean / max / min)
-fill whatever a channel is missing - a fresh install starts with weeks of
-history, and an upgrade gets the channels its saved history lacked.
+loses nothing.  Whatever a channel is missing - a fresh install, a channel
+added later, the hours of an outage - is filled from the recorder: its raw
+states, replayed as live readings, where it still has them, and its long-term
+statistics (hourly mean / max / min) beyond that.
 
 No Home Assistant dependencies — pure Python + math.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 import math
 from typing import Any
 
@@ -111,6 +112,34 @@ class HourlyHistory:
     def has(self, hour: int) -> bool:
         return hour in self._bins
 
+    def lacking(self, start: int, end: int, channels: Sequence[str]) -> list[int]:
+        """Hours in [start, end] that miss any of ``channels``."""
+        out = []
+        for h in range(start, end + 1, _HOUR):
+            b = self._bins.get(h)
+            if b is None or any(not b.n.get(c) for c in channels):
+                out.append(h)
+        return out
+
+    def fill(self, other: HourlyHistory) -> int:
+        """Take from ``other`` every channel an hour lacks; return the hours that gained.
+
+        Channels already here are never touched, so filling twice changes nothing.
+        """
+        added = 0
+        for h, src in other._bins.items():
+            b = self._bins.get(h) or _Bin()
+            before = sum(b.n.values())
+            for key, n in src.n.items():
+                if n and not b.n.get(key):
+                    b.n[key], b.s[key] = n, src.s[key]
+            if b.hi != b.hi:
+                b.extremes(src.hi, src.lo)
+            if sum(b.n.values()) > before:
+                self._bins[h] = b
+                added += 1
+        return added
+
     def series(self, issue: int) -> dict[str, list[float]]:
         """Channels as lists ending at ``issue``; NaN where nothing was read."""
         hours = range(issue - (HISTORY_HOURS - 1) * _HOUR, issue + _HOUR, _HOUR)
@@ -179,23 +208,26 @@ class HourlyHistory:
         return added
 
     # ------------------------------------------------------------------
-    #  Persistence: [hour, t, td, ws, u, v, p, rain, solar, t_high, t_low]
-    #  The newest hour may still be filling: it also keeps how many
-    #  readings each mean holds, so a restart mid-hour does not let the
-    #  readings after it outweigh the ones before.
+    #  Persistence: one line per hour, "hour,t,td,ws,u,v,p,rain,solar,t_high,t_low"
+    #  (empty = not read).  Home Assistant writes its store indented, one
+    #  value per line, so a list per hour took three times the space.  The
+    #  newest hour may still be filling: it also keeps how many readings each
+    #  mean holds ("n|n|..."), so a restart mid-hour does not let the
+    #  readings after it outweigh the ones before.  Lists (2.1.3 and before)
+    #  still load.
     # ------------------------------------------------------------------
 
-    def dump(self) -> list[list[Any]]:
-        def r(x: float, nd: int) -> float | None:
-            return None if x != x else round(x, nd)
+    def dump(self) -> list[str]:
+        def r(x: float, nd: int) -> str:
+            return "" if x != x else repr(round(x, nd))
 
         newest = max(self._bins, default=None)
-        rows: list[list[Any]] = []
+        rows: list[str] = []
         for h, b in sorted(self._bins.items()):
-            row: list[Any] = [h, *(r(b.mean(k), nd) for k, nd in _SAVED), r(b.hi, 2), r(b.lo, 2)]
+            row = [str(h), *(r(b.mean(k), nd) for k, nd in _SAVED), r(b.hi, 2), r(b.lo, 2)]
             if h == newest:
-                row.append([b.n.get(k, 0) for k, _ in _SAVED])
-            rows.append(row)
+                row.append("|".join(str(b.n.get(k, 0)) for k, _ in _SAVED))
+            rows.append(",".join(row))
         return rows
 
     def load(self, rows: Any) -> None:
@@ -204,6 +236,8 @@ class HourlyHistory:
             return
         for row in rows:
             try:
+                if isinstance(row, str):
+                    row = _parse_row(row)
                 if len(row) == 8:  # 2.0.0 kept a wet flag, not mm: the rain is unknown
                     row = [*row[:7], None, None, None, None]
                 counts = _counts(row)
@@ -220,6 +254,15 @@ class HourlyHistory:
 
 # Saved channels and their decimals, in column order.
 _SAVED = (("t", 2), ("td", 2), ("ws", 2), ("u", 3), ("v", 3), ("p", 2), ("rain", 2), ("solar", 1))
+
+
+def _parse_row(line: str) -> list[Any]:
+    """One saved line back into the list a 2.1.3 save held."""
+    head, *rest = line.split(",")
+    row: list[Any] = [int(head), *(float(v) if v else None for v in rest[:10])]
+    if len(rest) == 11:
+        row.append([int(n) for n in rest[10].split("|")])
+    return row
 
 
 def _counts(row: list[Any]) -> list[int] | None:

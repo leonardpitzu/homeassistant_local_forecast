@@ -40,7 +40,9 @@ from local_forecast.const import (
     PRESSURE_ABSOLUTE,
     PUBLISH_INTERVAL_SECONDS,
 )
+from local_forecast.features import HISTORY_HOURS, dew_point
 from local_forecast.forecast import DayForecast, HourForecast
+from local_forecast.history import HourlyHistory, hour_of
 from local_forecast.map import _ring_radius
 from local_forecast.tide import LocalTide
 from local_forecast.weather import LocalForecastWeather
@@ -582,6 +584,70 @@ async def test_setup_with_recorder_present(recorder_mock, hass, sensors):
     """The startup backfill path must run against a real recorder."""
     await _setup(hass, _entry(hass))
     assert hass.states.get(WEATHER).state != STATE_UNAVAILABLE
+
+
+async def test_a_fresh_install_reads_the_recorder_as_live_readings(recorder_mock, hass, freezer):
+    """Two hours recorded before the integration existed come back as if read live.
+
+    Calm readings (0 m/s at 0 degrees, as a Tempest reports a calm) must not pull
+    the direction north, and the dew point is each reading's, not the means'.
+    """
+    first = 1.79e9 - 1.79e9 % 3600  # the hour 10:00 covers 09:30-10:30
+    freezer.move_to(datetime.fromtimestamp(first - 1800, dt_util.UTC))
+    for step in range(60):  # two hours, a reading every 2 min
+        calm = step % 2 == 0
+        _set(hass, "sensor.pressure", "1013.2", "hPa")
+        _set(hass, "sensor.temperature", "10.0", "°C")
+        _set(hass, "sensor.humidity", "60" if calm else "100", "%")
+        _set(hass, "sensor.wind_speed", "0.0" if calm else "4.0", "m/s")
+        _set(hass, "sensor.wind_dir", "0" if calm else "90", "°")
+        await hass.async_block_till_done()
+        freezer.tick(120)
+    await async_wait_recording_done(hass)
+    freezer.move_to(datetime.fromtimestamp(first + 2 * 3600 - 1500, dt_util.UTC))
+
+    entry = _entry(hass)
+    await _setup(hass, entry)
+
+    series = entry.runtime_data.history.series(int(first) + 3600)
+    for k in (-1, -2):
+        assert series["wd"][k] == pytest.approx(90.0, abs=0.5)
+        assert series["ws"][k] == pytest.approx(2.0, abs=0.1)
+        assert series["td"][k] == pytest.approx((dew_point(10.0, 60.0) + dew_point(10.0, 100.0)) / 2, abs=0.1)
+        assert series["td"][k] < dew_point(10.0, 80.0) - 0.2  # not the dew point of the means
+    assert math.isnan(series["wd"][-3])  # nothing was recorded before
+
+
+async def test_a_restart_reads_only_what_the_save_lacks(recorder_mock, hass, sensors, hass_storage, freezer):
+    """A full save and a 3-hour outage 10 h ago: one replay query, for those 3 hours."""
+    now = 1.79e9
+    freezer.move_to(datetime.fromtimestamp(now, dt_util.UTC))
+    newest = hour_of(now)
+    outage = {newest - k * 3600 for k in (10, 11, 12)}
+    saved = HourlyHistory()
+    for k in range(HISTORY_HOURS):
+        if (h := newest - k * 3600) not in outage:
+            saved.add(h, temperature=10.0, humidity=70.0, wind_speed=2.0, wind_direction=200, pressure=1013.0)
+    hass_storage[f"{DOMAIN}.test.forecast"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.test.forecast",
+        "data": {"history": saved.dump()},
+    }
+    recorder_history = sys.modules["homeassistant.components.recorder.history"]
+    original, replayed = recorder_history.get_significant_states, []
+
+    def spy(hass, start, end, ids, *args, **kwargs):
+        if kwargs.get("compressed_state_format"):  # the replay; the estimator's 4 h backfill is not
+            replayed.append((start.timestamp(), end.timestamp(), set(ids)))
+        return original(hass, start, end, ids, *args, **kwargs)
+
+    with patch.object(recorder_history, "get_significant_states", spy):
+        await _setup(hass, _entry(hass))
+
+    first, last = min(outage), max(outage)
+    sources = {"sensor.pressure", "sensor.temperature", "sensor.humidity", "sensor.wind_speed", "sensor.wind_dir"}
+    assert replayed == [(first - 1800, last + 1800, sources)]
 
 
 async def test_restored_tendency_excludes_the_tide(hass, sensors, hass_storage, freezer):

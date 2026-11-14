@@ -218,7 +218,7 @@ class Forecaster:
         if sensors.wind:
             wanted.append("ws")
         issue = Issue(ts=ts, local_date=local_date, t0=f["t0"], td0=f["td0"], p0=f["p0"])
-        issue.solar_hours = [solar(ts + lead * _HOUR, self.lat, self.lon)[0] for lead in range(LEADS + 1)]
+        issue.solar_hours = self._solar_hours(ts)
         for k in wanted:
             issue.raw[k] = [math.nan] * (LEADS + 1)
         for lead in range(1, LEADS + 1):
@@ -425,6 +425,10 @@ class Forecaster:
     #  to be verified (a restart must not cost their lesson)
     # ------------------------------------------------------------------
 
+    def _solar_hours(self, ts: int) -> list[float]:
+        """Local solar time of each lead of the issue at ``ts``."""
+        return [solar(ts + lead * _HOUR, self.lat, self.lon)[0] for lead in range(LEADS + 1)]
+
     def dump(self) -> dict:
         return {**self.recal.dump(), "models": self.models.version}
 
@@ -436,8 +440,10 @@ class Forecaster:
     def dump_pending(self) -> dict:
         """What verify() and verify_day() still need: the raw forecasts not yet verified.
 
-        Called from the event loop while an issue may be running in the
-        executor, so it reads copies.
+        Only the leads still to verify, each channel as one "v,v,..." line
+        (Home Assistant writes its store one value per line); the solar hours
+        follow from the issue time.  Called from the event loop while an issue
+        may be running in the executor, so it reads copies.
         """
         pending, day_snaps = list(self._pending), list(self._day_snaps.items())
         return {
@@ -448,10 +454,14 @@ class Forecaster:
                     "t0": _num(i.t0),
                     "td0": _num(i.td0),
                     "verified_to": i.verified_to,
-                    "solar_hours": [_num(v) for v in i.solar_hours],
-                    "raw": {k: [_num(v) for v in i.raw[k]] for k in _VERIFIED_HOURLY if k in i.raw},
+                    "raw": {
+                        k: ",".join(_text(v) for v in i.raw[k][i.verified_to + 1 :])
+                        for k in _VERIFIED_HOURLY
+                        if k in i.raw
+                    },
                 }
                 for i in pending
+                if i.verified_to < LEADS
             ],
             "days": [
                 [date, offset, _num(t0), *(_num(raw.get(k, math.nan)) for k in _VERIFIED_DAILY)]
@@ -465,18 +475,25 @@ class Forecaster:
             return
         for item in data.get("hours") or []:
             try:
-                raw = {k: [_float(v) for v in item["raw"][k]] for k in _VERIFIED_HOURLY if k in item["raw"]}
+                ts, verified_to, saved = int(item["ts"]), int(item["verified_to"]), item["raw"]
+                if "solar_hours" in item:  # 2.1.3 and before: every lead, and the solar hours
+                    raw = {k: [_float(v) for v in saved[k]] for k in _VERIFIED_HOURLY if k in saved}
+                    solar_hours = [_float(v) for v in item["solar_hours"]]
+                else:
+                    done = [math.nan] * (verified_to + 1)
+                    raw = {k: done + _values(saved[k]) for k in _VERIFIED_HOURLY if k in saved}
+                    solar_hours = self._solar_hours(ts)
                 issue = Issue(
-                    ts=int(item["ts"]),
+                    ts=ts,
                     local_date=0,  # not needed to verify
                     t0=_float(item["t0"]),
                     td0=_float(item["td0"]),
                     p0=math.nan,
                     raw=raw,
-                    verified_to=int(item["verified_to"]),
-                    solar_hours=[_float(v) for v in item["solar_hours"]],
+                    verified_to=verified_to,
+                    solar_hours=solar_hours,
                 )
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, AttributeError):
                 continue
             n = LEADS + 1
             if (
@@ -509,3 +526,12 @@ def _num(x: float) -> float | None:
 
 def _float(x: object) -> float:
     return math.nan if x is None else float(x)  # type: ignore[arg-type]
+
+
+def _text(x: float) -> str:
+    """One saved value: four decimals, empty when not forecast."""
+    return "" if x != x else repr(round(x, 4))
+
+
+def _values(line: str) -> list[float]:
+    return [float(v) if v else math.nan for v in line.split(",")] if line else []

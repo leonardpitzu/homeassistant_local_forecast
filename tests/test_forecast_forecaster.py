@@ -231,6 +231,53 @@ def test_forecasts_awaiting_verification_survive_a_restart(models):
     assert max(g.recal.shift["t"][0]) > 0
 
 
+def test_only_what_is_left_to_verify_is_saved(models):
+    """Verified leads and the solar hours (they follow from the time) stay out of the save."""
+    sensors = Sensors(humidity=True, wind=True, wind_direction=True, rain=True)
+    history = _history()
+    f = _forecaster(models, sensors, history)
+    history.add(NOW + H, temperature=20.0, humidity=70.0, wind_speed=3.0, pressure=1015.0, rain_rate=0.0)
+    f.verify(history, NOW + H, sensors)
+    (hour,) = f.dump_pending()["hours"]
+    assert "solar_hours" not in hour and hour["verified_to"] == 1
+    assert {k: v.count(",") + 1 for k, v in hour["raw"].items()} == {"t": 23, "td": 23, "ws": 23, "wet": 23}
+    g = _restarted(models, f)
+    assert g._pending[0].solar_hours == pytest.approx(f._pending[0].solar_hours)
+    f._pending[0].verified_to = 24  # fully verified: nothing left to save
+    assert f.dump_pending()["hours"] == []
+
+
+def test_a_2_1_3_save_of_full_lists_still_loads(models):
+    sensors = Sensors(humidity=True, wind=True, wind_direction=True, rain=True)
+    history = _history()
+    f = _forecaster(models, sensors, history)
+    i = f._pending[0]
+    num = lambda x: None if x != x else round(x, 4)  # noqa: E731
+    old = {
+        "models": models.version,
+        "hours": [
+            {
+                "ts": i.ts,
+                "t0": num(i.t0),
+                "td0": num(i.td0),
+                "verified_to": i.verified_to,
+                "solar_hours": [num(v) for v in i.solar_hours],
+                "raw": {k: [num(v) for v in i.raw[k]] for k in ("t", "td", "ws", "wet")},
+            }
+        ],
+        "days": f.dump_pending()["days"],
+    }
+    g = Forecaster(models, LAT, LON, ELEV)
+    g.load(json.loads(json.dumps(f.dump())))
+    g.load_pending(json.loads(json.dumps(old)))
+    for k in range(1, 4):
+        history.add(NOW + k * H, temperature=30.0, humidity=70.0, wind_speed=6.0, pressure=1015.0, rain_rate=1.0)
+    for x in (f, g):
+        x.verify(history, NOW + 3 * H, sensors)
+    assert g.recal.verified == f.recal.verified > 0
+    assert g.recal.shift["t"] == [pytest.approx(row, abs=1e-3) for row in f.recal.shift["t"]]
+
+
 def test_finished_days_are_verified_after_a_restart(models):
     sensors = Sensors(humidity=True, rain=True)
     f = _forecaster(models, sensors, _history())

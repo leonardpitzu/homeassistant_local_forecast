@@ -12,6 +12,7 @@ Entities render that result and nothing else.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -131,6 +132,25 @@ _BEAUFORT_THRESHOLDS: Final = (
 # Sea-level pressure window every published value must fall inside.
 _SEA_LEVEL_MIN: Final = 870.0
 _SEA_LEVEL_MAX: Final = 1090.0
+
+# Replaying the recorder's raw states into the hourly history.  Wind enters
+# the models over the last 24 h only (direction over 3 h) and verification
+# checks forecasts up to 24 h old, so older raw wind - an anemometer can write
+# 16,000 states a day - is never read.  One query covers at most a day.
+_HOUR: Final = 3600
+_REPLAY_WIND_HOURS: Final = 25
+_REPLAY_QUERY_HOURS: Final = 24
+# The sensors a channel's hourly mean is made of, beyond pressure and
+# temperature (a live reading needs both).
+_REPLAY_SOURCES: Final = {
+    "t": (),
+    "p": (),
+    "td": (CONF_HUMIDITY_SENSOR,),
+    "ws": (CONF_WIND_SPEED_SENSOR, CONF_WIND_DIRECTION_SENSOR),
+    "u": (CONF_WIND_DIRECTION_SENSOR,),
+    "rain": (CONF_RAIN_RATE_SENSOR,),
+    "solar": (CONF_SOLAR_RADIATION_SENSOR,),
+}
 
 # The history, the self-correction and the forecasts awaiting verification are
 # saved at most this often (a save is ~180 kB); a pending save is always written
@@ -320,16 +340,117 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
 
         Pressure tendency is the single most important input; without this
         it reads zero for the first hour after every restart.  The hourly
-        means give a fresh install weeks of history instead of none.
+        means give a fresh install weeks of history instead of none: the raw
+        states as far back as the recorder keeps them, its hourly statistics
+        beyond.
         """
         try:
             await self._async_backfill()
         except Exception:  # never let a cold-start optimisation break setup
             _LOGGER.debug("Recorder backfill failed", exc_info=True)
         try:
+            await self._async_replay_hourly()
+        except Exception:
+            _LOGGER.debug("Recorder replay failed", exc_info=True)
+        try:
             await self._async_seed_hourly()
         except Exception:
             _LOGGER.debug("Recorder statistics seeding failed", exc_info=True)
+
+    async def _async_replay_hourly(self) -> None:
+        """Fill the hours the history lacks from the recorder's raw states.
+
+        Replayed as the live refresh reads them - every sensor sampled every
+        UPDATE_DEBOUNCE_SECONDS, the same conversion and rules - so the dew
+        point is each reading's and a calm has no direction.  Only the hours
+        and channels missing are read: after a normal restart that is the
+        minutes Home Assistant was down.
+        """
+        if "recorder" not in self.hass.config.components or not self._config.get(CONF_TEMPERATURE_SENSOR):
+            return
+        from homeassistant.components.recorder import get_instance, history
+
+        now = time.time()
+        newest = hour_of(now)
+        windows = {"t": HISTORY_HOURS, "p": HISTORY_HOURS}
+        for channel, key in (
+            ("td", CONF_HUMIDITY_SENSOR),
+            ("rain", CONF_RAIN_RATE_SENSOR),
+            ("solar", CONF_SOLAR_RADIATION_SENSOR),
+        ):
+            if self.has_source(key):
+                windows[channel] = HISTORY_HOURS
+        if self.has_source(CONF_WIND_SPEED_SENSOR):
+            windows["ws"] = _REPLAY_WIND_HOURS
+        elif self.has_source(CONF_WIND_DIRECTION_SENSOR):
+            windows["u"] = _REPLAY_WIND_HOURS
+        need: dict[int, set[str]] = {}
+        for channel, hours in windows.items():
+            for h in self.history.lacking(newest - (hours - 1) * _HOUR, newest, [channel]):
+                need.setdefault(h, set()).add(channel)
+        if not need:
+            return
+
+        units = {}
+        for key in _SENSOR_KEYS:
+            if sid := self._config.get(key):
+                live = self.hass.states.get(sid)
+                units[key] = live.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if live else None
+        replayed = HourlyHistory()
+        for first, last in _runs(sorted(need), _REPLAY_QUERY_HOURS):
+            channels = set().union(*(need[h] for h in range(first, last + 1, _HOUR) if h in need))
+            keys = {CONF_PRESSURE_SENSOR, CONF_TEMPERATURE_SENSOR}
+            keys.update(k for c in channels for k in _REPLAY_SOURCES[c])
+            keys = {k for k in keys if k in units}
+            start, end = first - _HOUR / 2, min(last + _HOUR / 2, now)
+            rows = await get_instance(self.hass).async_add_executor_job(
+                partial(
+                    history.get_significant_states,
+                    self.hass,
+                    dt_util.utc_from_timestamp(start),
+                    dt_util.utc_from_timestamp(end),
+                    [self._config[k] for k in keys],
+                    include_start_time_state=True,
+                    significant_changes_only=False,
+                    minimal_response=True,
+                    no_attributes=True,
+                    compressed_state_format=True,
+                )
+            )
+            await self.hass.async_add_executor_job(self._replay, replayed, rows, keys, units, start, end)
+        added = self.history.fill(replayed)
+        _LOGGER.debug("Replayed %d hours of history from the recorder", added)
+
+    def _replay(
+        self,
+        into: HourlyHistory,
+        rows: dict[str, list[Any]],
+        keys: set[str],
+        units: dict[str, str | None],
+        start: float,
+        end: float,
+    ) -> None:
+        """Sample the recorder's states into ``into`` as the live refresh would."""
+        series: dict[str, list[tuple[float, float | None]]] = {}
+        for key in keys:
+            out: list[tuple[float, float | None]] = []
+            for row in rows.get(self._config[key], []):
+                try:
+                    ts = float(row["lu"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                out.append((ts, self._parse(row.get("s"), units.get(key), key)))
+            out.sort(key=lambda item: item[0])
+            series[key] = out
+        cursors = dict.fromkeys(keys, 0)
+        values: dict[str, float | None] = {}
+        ts = start
+        while ts < end:
+            for key in keys:
+                cursors[key], values[key] = self._align(series[key], cursors[key], ts)
+            if (reading := self._reading(ts, values.get)) is not None:
+                self._add_to_history(ts, reading, into)
+            ts += UPDATE_DEBOUNCE_SECONDS
 
     async def _async_seed_hourly(self) -> None:
         """Fill hours the history has never seen from long-term statistics."""
@@ -485,36 +606,42 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
 
     def _ingest_sensors(self) -> bool:
         """Read all configured sensors and feed a SensorReading."""
-        pressure = self._read_float(CONF_PRESSURE_SENSOR)
-        temperature = self._read_float(CONF_TEMPERATURE_SENSOR)
-        if pressure is None or temperature is None:
+        reading = self._reading(self._now_ts(), self._read_float)
+        if reading is None:
             return False
-
-        pressure = self._to_sea_level(pressure)
-        # Validate the sea-level value, not the station value: above roughly
-        # 1250 m a perfectly healthy QFE reading is below 870 hPa.
-        if not _SEA_LEVEL_MIN <= pressure <= _SEA_LEVEL_MAX:
-            _LOGGER.debug("Rejecting sea-level pressure %.1f hPa", pressure)
-            return False
-
-        reading = SensorReading(
-            timestamp=self._now_ts(),
-            pressure_hpa=pressure,
-            temperature_c=temperature,
-            humidity_pct=self._read_float(CONF_HUMIDITY_SENSOR),
-            wind_speed_ms=self._read_float(CONF_WIND_SPEED_SENSOR),
-            wind_direction_deg=self._read_float(CONF_WIND_DIRECTION_SENSOR),
-            solar_radiation_wm2=self._read_float(CONF_SOLAR_RADIATION_SENSOR),
-            rain_rate_mmh=self._read_float(CONF_RAIN_RATE_SENSOR),
-        )
         self._estimator.update(reading)
         # Wall clock: hours are calendar hours, shared with the recorder.
         self._add_to_history(time.time(), reading)
         self._has_data = True
         return True
 
-    def _add_to_history(self, ts: float, r: SensorReading) -> None:
-        self.history.add(
+    def _reading(self, ts: float, value: Callable[[str], float | None]) -> SensorReading | None:
+        """One reading of every sensor, or None without a usable pressure and temperature."""
+        pressure = value(CONF_PRESSURE_SENSOR)
+        temperature = value(CONF_TEMPERATURE_SENSOR)
+        if pressure is None or temperature is None:
+            return None
+
+        pressure = self._to_sea_level(pressure)
+        # Validate the sea-level value, not the station value: above roughly
+        # 1250 m a perfectly healthy QFE reading is below 870 hPa.
+        if not _SEA_LEVEL_MIN <= pressure <= _SEA_LEVEL_MAX:
+            _LOGGER.debug("Rejecting sea-level pressure %.1f hPa", pressure)
+            return None
+
+        return SensorReading(
+            timestamp=ts,
+            pressure_hpa=pressure,
+            temperature_c=temperature,
+            humidity_pct=value(CONF_HUMIDITY_SENSOR),
+            wind_speed_ms=value(CONF_WIND_SPEED_SENSOR),
+            wind_direction_deg=value(CONF_WIND_DIRECTION_SENSOR),
+            solar_radiation_wm2=value(CONF_SOLAR_RADIATION_SENSOR),
+            rain_rate_mmh=value(CONF_RAIN_RATE_SENSOR),
+        )
+
+    def _add_to_history(self, ts: float, r: SensorReading, into: HourlyHistory | None = None) -> None:
+        (self.history if into is None else into).add(
             ts,
             temperature=r.temperature_c,
             humidity=r.humidity_pct,
@@ -823,6 +950,17 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
             except (ValueError, TypeError):
                 pass
         return 45.0  # fallback: assume mid-sky
+
+
+def _runs(hours: list[int], longest: int) -> list[tuple[int, int]]:
+    """Sorted hours as (first, last) runs of consecutive hours, none longer than ``longest``."""
+    runs: list[tuple[int, int]] = []
+    for h in hours:
+        if runs and h == runs[-1][1] + _HOUR and (h - runs[-1][0]) // _HOUR < longest:
+            runs[-1] = (runs[-1][0], h)
+        else:
+            runs.append((h, h))
+    return runs
 
 
 def hours_after(local: datetime, hours: float) -> datetime:

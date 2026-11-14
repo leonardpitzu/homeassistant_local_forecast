@@ -42,7 +42,7 @@ calibrated guess.  The numbers are below.
 | `coordinator.py` | Runs the pipeline: reads and unit-converts the sensors, recorder backfill at startup, estimator + forecaster, persisted pressure buffer and history; publishes one immutable result per run |
 | `state_estimator.py` | Sensor fusion, Kalman smoothing, trend computation, frontal detection, weather classification, signal smoothing (rain persistence, cloud hysteresis, post-rain cloud memory) |
 | `tide.py` | Atmospheric tide (S1 + S2 + S3) learned at the station; removed from every pressure trend, added back to the forecast |
-| `history.py` | Thirty days of the station's own hourly means, persisted; seeded from the recorder's statistics on a fresh install |
+| `history.py` | Thirty days of the station's own hourly means, persisted one line per hour; whatever it lacks is filled from the recorder (raw states replayed as live readings, then hourly statistics) |
 | `features.py` | The model inputs - one definition shared with the training harness |
 | `model.py` | Loads and evaluates the shipped tree models (`models/*.json.gz`), pure Python |
 | `forecast.py` | Evaluates the models once per hour, re-anchors the hours on "now", turns outputs into icons |
@@ -412,11 +412,17 @@ average and cost no station more than ~0.7 %.  Mean error change: temperature
 The hourly history behind the inputs is kept for 30 days and persisted across
 restarts (saved at most once an hour, always when Home Assistant stops and
 when the integration reloads; a restart mid-hour keeps the readings already
-in that hour at their full weight).  On a new install it is seeded from the recorder's long-term
-statistics (sensors with a `state_class`), so the forecast starts with weeks
-of history instead of none.  Every restart also fills, per hour, the channels
-the stored history lacks - a rain or solar sensor added later, or an upgrade -
-and never overwrites a live reading.  Today's high and low on the daily card
+in that hour at their full weight).  The save holds one line per hour and only
+the forecasts still waiting to be checked, about 75 kB with a full month.
+Whatever the history lacks - a new install, the hours of an outage, a rain or
+solar sensor added later - is filled from the recorder at startup and never
+overwrites a live reading: first from its raw states, replayed exactly as
+live readings are taken (so a calm has no wind direction and the dew point is
+each reading's), as far back as the recorder keeps them (10 days by default);
+beyond that from its long-term statistics (sensors with a `state_class`).
+Only what is missing is read: a normal restart reads the minutes Home
+Assistant was down, and raw wind - the chattiest sensor, which the models read
+over the last 24 h only - is never read further back than a day.  Today's high and low on the daily card
 are the highest and lowest readings since midnight (the recorder's hourly
 max/min for seeded hours), not hourly means.  If the newest hour has no
 readings yet, the current values stand in for it: there is always a forecast

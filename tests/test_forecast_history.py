@@ -87,7 +87,68 @@ def test_a_restart_mid_hour_keeps_each_reading_s_weight():
     s = g.series(T0)
     assert s["t"][-1] == pytest.approx((40 * 10.0 + 3 * 20.0) / 43)
     assert s["rain"][-1] == pytest.approx(40 * 0.6 / 43) and s["wet"][-1] == 1.0
-    assert [len(row) for row in h.dump()] == [11, 12]  # only the newest hour carries counts
+    assert [row.count(",") for row in h.dump()] == [10, 11]  # only the newest hour carries counts
+
+
+def test_a_save_is_one_line_per_hour():
+    """Home Assistant writes its store one value per line: a list per hour tripled the file."""
+    h = HourlyHistory()
+    h.add(T0, temperature=10.25, humidity=80.0, wind_speed=0.0, wind_direction=0.0, pressure=1012.0)
+    h.add(T0 + H, temperature=11.0, pressure=1013.5)
+    rows = h.dump()
+    assert all(isinstance(row, str) for row in rows)
+    hour, t, _td, ws, u, v, p, rain, sun, hi, lo = rows[0].split(",")
+    assert (hour, t, ws, p, hi, lo) == (str(T0), "10.25", "0.0", "1012.0", "10.25", "10.25")
+    assert u == v == rain == sun == ""  # calm: no direction; no rain or solar sensor
+    assert rows[1].count(",") == 11  # the newest hour carries its counts
+
+
+def test_a_2_1_3_save_of_lists_still_loads():
+    h = HourlyHistory()
+    for minute in (-20, 0, 20):
+        h.add(T0 + minute * 60, temperature=10.0 + minute / 10, humidity=70.0, wind_speed=3.0, wind_direction=200,
+              pressure=1010.0, rain_rate=0.3, solar=40.0)  # fmt: skip
+    h.add(T0 - H, temperature=9.0, pressure=1009.0)
+    old = [
+        [T0 - H, 9.0, None, None, None, None, 1009.0, None, None, 9.0, 9.0],
+        [T0, *(None if x != x else x for x in (h._bins[T0].mean(k) for k in ("t", "td", "ws", "u", "v", "p",
+         "rain", "solar"))), 12.0, 8.0, [3, 3, 3, 3, 3, 3, 3, 3]],
+    ]  # fmt: skip
+    g, n = HourlyHistory(), HourlyHistory()
+    g.load(json.loads(json.dumps(old)))
+    n.load(json.loads(json.dumps(h.dump())))
+    for x in (g, n):
+        x.add(T0 + 25 * 60, temperature=20.0, pressure=1010.0)
+    a, b = g.series(T0), n.series(T0)
+    for c in a:
+        for x, y in zip(a[c], b[c], strict=True):
+            assert (math.isnan(x) and math.isnan(y)) or x == pytest.approx(y, abs=0.01), c
+    assert a["t"][-1] == pytest.approx((3 * 10.0 + 20.0) / 4)  # the counts came back too
+    assert g.peaks(T0, T0 + H) == n.peaks(T0, T0 + H) == (20.0, 8.0)
+
+
+def test_lacking_names_the_hours_missing_a_channel():
+    h = HourlyHistory()
+    h.add(T0, temperature=10.0, humidity=70.0, pressure=1000.0)
+    h.add(T0 + H, temperature=10.0, pressure=1000.0)
+    assert h.lacking(T0 - H, T0 + 2 * H, ["t", "p"]) == [T0 - H, T0 + 2 * H]
+    assert h.lacking(T0 - H, T0 + 2 * H, ["t", "td"]) == [T0 - H, T0 + H, T0 + 2 * H]
+
+
+def test_fill_takes_only_the_channels_an_hour_lacks():
+    live, replay = HourlyHistory(), HourlyHistory()
+    live.add(T0, temperature=10.0, pressure=1000.0)
+    for minute in (-10, 10):
+        replay.add(T0 + minute * 60, temperature=99.0, humidity=50.0, wind_speed=2.0, wind_direction=90,
+                   pressure=900.0)  # fmt: skip
+    replay.add(T0 + H, temperature=12.0, pressure=1001.0)
+    assert live.fill(replay) == 2
+    s = live.series(T0 + H)
+    assert s["t"][-2] == 10.0 and s["p"][-2] == 1000.0  # what was read live wins
+    assert s["ws"][-2] == 2.0 and s["wd"][-2] == pytest.approx(90.0) and s["td"][-2] == s["td"][-2]
+    assert s["t"][-1] == 12.0
+    assert live.fill(replay) == 0  # filling again changes nothing
+    assert live.peaks(T0, T0 + H) == (10.0, 10.0)
 
 
 def test_a_2_0_0_save_loads_without_inventing_rain():
