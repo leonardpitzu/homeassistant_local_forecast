@@ -47,6 +47,7 @@ calibrated guess.  The numbers are below.
 | `model.py` | Loads and evaluates the shipped tree models (`models/*.json.gz`), pure Python |
 | `forecast.py` | Evaluates the models once per hour, re-anchors the hours on "now", turns outputs into icons |
 | `recal.py` | Bounded self-correction learned from the station's own verified forecasts |
+| `entity.py` | Shared entity base - decides when a refresh is worth a new state (and so a database row) |
 | `weather.py` | HA WeatherEntity - renders the coordinator's result as condition, attributes and hourly / daily forecasts |
 | `sensor.py` | Standalone sensor entities - precipitation, forecast condition, sea-level pressure, tendency (+ direction enum), synoptic mean, barometer enum, hourly-forecast meteogram feed, and the `front` enum |
 | `pressure_history.py` | Hourly sea-level-pressure ring buffer (24h window), persisted across restarts; feeds the tendency, synoptic-mean, and barometer sensors |
@@ -463,6 +464,15 @@ daily forecast (today, tomorrow and the day after).  Forecast `humidity`,
 `wind_speed` and `wind_bearing` are `null` when the matching sensor is not
 configured.
 
+The weather entity's history keeps only the condition.  Its numbers and
+attributes are live state for cards, templates and Developer Tools: they
+repeat the source sensors (recorded there) or are derived from them, and
+recording them stored a fresh attribute row with nearly every state.  The
+condition and the temperature - what the cards show - publish the moment they
+change; the other values ride along, at most 5 minutes old.  Forecasts
+(`get_forecasts` and the cards' live subscriptions) are pushed on every
+refresh, as before.
+
 </details>
 
 ---
@@ -510,7 +520,11 @@ pressure sensors replace statistics/derivative helpers, and `hourly_forecast`
 replaces the usual `weather.get_forecasts` -> MQTT publish -> discovery-sensor
 chain used to feed meteogram cards.
 
-All sensors update automatically when the weather entity recalculates.
+All sensors update automatically when the weather entity recalculates, with
+two exceptions that would otherwise write a database row on every refresh:
+`pressure_tendency` publishes at most every 5 minutes, and `hourly_forecast`
+publishes each new hourly forecast at once and in between at most every 5
+minutes (its hours only slide with the clock).
 The `%` and `hPa` sensors have `state_class: measurement` so HA records
 long-term statistics - min/max/mean in the history panel and trend graphs
 in tile cards.
@@ -871,8 +885,12 @@ Adjust `lifetime`, `screen_time`, and RGB values to taste.
 
 **Forecast does not update**
 
-- Entity updates on sensor state changes (throttled to 30s, and never delayed
-  more than 120s), plus a refresh every 5 minutes
+- The forecast recalculates on sensor state changes (coalesced to one run per
+  30 s), plus a refresh every 5 minutes
+- The weather entity's wind, humidity and pressure, the `pressure_tendency`
+  sensor and the `hourly_forecast` sensor between hourly forecasts are
+  published at most every 5 minutes, so they can lag a sensor by that much;
+  condition and temperature publish at once
 - Check that sensor entities are not `unavailable` or `unknown`
 - The weather entity stays `unavailable` until at least one valid reading has
   been ingested - it will not publish placeholder values

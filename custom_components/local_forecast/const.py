@@ -20,6 +20,12 @@ STORAGE_VERSION: Final = 1
 # sit perfectly still; the debounce is the coalescing window for chatty ones.
 UPDATE_INTERVAL_MINUTES: Final = 5
 UPDATE_DEBOUNCE_SECONDS: Final = 30.0
+# Values no card shows the moment they move (wind, humidity, the meteogram
+# feed, the tendency) reach their entity's state at most this often: every
+# state is a database row, and a station refreshing every 30 s wrote ~2,900
+# a day per entity.  Equal to the refresh interval, so a quiet station sees
+# no change.
+PUBLISH_INTERVAL_SECONDS: Final = UPDATE_INTERVAL_MINUTES * 60
 
 # --- Config keys: required sensors ---
 CONF_PRESSURE_SENSOR: Final = "pressure_sensor"

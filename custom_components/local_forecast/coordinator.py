@@ -164,6 +164,7 @@ class ForecastResult:
     dew_point: float | None
     hourly_dicts: list[dict[str, Any]] = field(default_factory=list)
     daily: list[DayForecast] = field(default_factory=list)  # today, tomorrow, the day after
+    issued: int | None = None  # the models' issue hour behind ``hourly`` (unix s)
 
 
 class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
@@ -733,6 +734,7 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
             dew_point=(s.dew_point if sensors.humidity else None),
             hourly_dicts=_hourly_dicts(hourly, now_local),
             daily=daily,
+            issued=self.forecaster.issue.ts if self.forecaster is not None and self.forecaster.issue else None,
         )
 
     def _record_pressure(self, pressure: float, temperature: float) -> None:

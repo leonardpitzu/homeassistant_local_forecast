@@ -8,18 +8,22 @@ instance and assert on the published states.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from functools import partial
 import math
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
+from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, EVENT_HOMEASSISTANT_FINAL_WRITE, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from local_forecast.const import (
     CONF_ELEVATION,
@@ -34,6 +38,7 @@ from local_forecast.const import (
     MAP_DEGREE_METRES,
     MAP_TIME_CACHE_TTL,
     PRESSURE_ABSOLUTE,
+    PUBLISH_INTERVAL_SECONDS,
 )
 from local_forecast.forecast import DayForecast, HourForecast
 from local_forecast.map import _ring_radius
@@ -41,6 +46,9 @@ from local_forecast.tide import LocalTide
 from local_forecast.weather import LocalForecastWeather
 
 WEATHER = "weather.local_weather_forecast"
+HOURLY = "sensor.local_weather_forecast_hourly_forecast"
+TENDENCY = "sensor.local_weather_forecast_pressure_tendency"
+SEA_LEVEL = "sensor.local_weather_forecast_sea_level_pressure"
 
 
 def _wms_time() -> ModuleType:
@@ -378,6 +386,98 @@ async def test_sensor_change_refreshes_the_entity(hass, sensors):
     await hass.async_block_till_done()
 
     assert hass.states.get(WEATHER).attributes["temperature"] > before
+
+
+async def _refresh(hass: HomeAssistant, coordinator) -> None:
+    """One pipeline run now, without the debounced one a source change also queued."""
+    await hass.async_block_till_done()
+    coordinator._debounced_refresh.async_cancel()
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_the_weather_history_keeps_the_condition_only(recorder_mock, hass, sensors):
+    """The numbers are live state for cards; recorded, each refresh stored a fresh attribute row."""
+    await _setup(hass, _entry(hass))
+    await async_wait_recording_done(hass)
+
+    since = dt_util.utcnow() - timedelta(hours=1)
+    query = partial(get_significant_states, hass, since, None, [WEATHER, HOURLY], significant_changes_only=False)
+    recorded = await hass.async_add_executor_job(query)
+    live = hass.states.get(WEATHER)
+    assert {"temperature", "wind_speed", "wet_bulb", "pressure_trend"} <= set(live.attributes)
+    weather = recorded[WEATHER][-1]
+    assert weather.state == live.state
+    units = {"temperature_unit", "pressure_unit", "wind_speed_unit", "visibility_unit", "precipitation_unit"}
+    assert set(weather.attributes) <= {"friendly_name", *units}
+    assert "forecast" in hass.states.get(HOURLY).attributes
+    assert "forecast" not in recorded[HOURLY][-1].attributes
+
+
+async def test_slow_values_wait_but_go_out_on_time(hass, sensors, freezer):
+    """Wind moving is no new state; within the interval it is out, with no refresh needed."""
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+    # Timestamps, not State objects: an unchanged write moves last_reported in place.
+    written = {entity_id: hass.states.get(entity_id).last_reported for entity_id in (WEATHER, HOURLY, TENDENCY)}
+    sea_level = hass.states.get(SEA_LEVEL).last_reported
+    wind, generated = hass.states.get(WEATHER).attributes["wind_speed"], hass.states.get(HOURLY).state
+
+    freezer.tick(5)
+    _set(hass, "sensor.wind_speed", "7.0", "m/s")
+    await _refresh(hass, coordinator)
+
+    assert coordinator.data.wind_speed != 3.2
+    for entity_id, at in written.items():
+        assert hass.states.get(entity_id).last_reported == at, entity_id
+    assert hass.states.get(SEA_LEVEL).last_reported > sea_level  # the rest: every refresh
+
+    freezer.tick(PUBLISH_INTERVAL_SECONDS - 5)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for entity_id, at in written.items():
+        assert hass.states.get(entity_id).last_reported > at, entity_id
+    assert hass.states.get(WEATHER).attributes["wind_speed"] != wind
+    assert hass.states.get(HOURLY).state != generated
+
+
+async def test_a_new_issue_reaches_the_meteogram_at_once(hass, sensors, freezer):
+    """The models' new hour goes out on the refresh that made it, not up to 5 min later."""
+    freezer.move_to(datetime.fromtimestamp(1.79e9, dt_util.UTC))
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+
+    freezer.tick((1800 - 1.79e9 % 3600) % 3600 - 10)  # 10 s before an hour's window closes (hh:30)
+    await _refresh(hass, coordinator)
+    issued, published = coordinator.data.issued, hass.states.get(HOURLY).last_reported
+
+    freezer.tick(20)
+    await _refresh(hass, coordinator)
+    assert coordinator.data.issued == issued + 3600
+    fresh = hass.states.get(HOURLY)
+    assert fresh.last_reported > published
+    assert fresh.attributes["forecast"] == coordinator.data.hourly_dicts
+    at = fresh.last_reported
+
+    freezer.tick(20)  # same issue, 20 s on: waits
+    await _refresh(hass, coordinator)
+    assert hass.states.get(HOURLY).last_reported == at
+
+
+async def test_a_failed_refresh_is_unavailable_at_once(hass, sensors):
+    entry = _entry(hass)
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+
+    with patch.object(coordinator, "_async_update_data", side_effect=UpdateFailed("source gone")):
+        await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    for entity_id in (WEATHER, HOURLY, TENDENCY):
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE, entity_id
 
 
 async def test_map_endpoint_is_gated_and_coarse(hass, sensors, hass_client_no_auth):

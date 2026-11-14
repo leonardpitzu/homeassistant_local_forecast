@@ -7,10 +7,18 @@ coordinator; this module only shapes them for Home Assistant.
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from datetime import datetime
 import logging
 
 from homeassistant.components.weather import (
+    ATTR_WEATHER_APPARENT_TEMPERATURE,
+    ATTR_WEATHER_DEW_POINT,
+    ATTR_WEATHER_HUMIDITY,
+    ATTR_WEATHER_PRESSURE,
+    ATTR_WEATHER_TEMPERATURE,
+    ATTR_WEATHER_WIND_BEARING,
+    ATTR_WEATHER_WIND_SPEED,
     Forecast,
     WeatherEntity,
     WeatherEntityFeature,
@@ -18,14 +26,15 @@ from homeassistant.components.weather import (
 from homeassistant.const import UnitOfPressure, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import PUBLISH_INTERVAL_SECONDS
 from .coordinator import (
     ForecastResult,
     LocalForecastConfigEntry,
     LocalForecastCoordinator,
     hours_after,
 )
+from .entity import LocalForecastEntity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,9 +48,38 @@ async def async_setup_entry(
     async_add_entities([LocalForecastWeather(entry.runtime_data)])
 
 
-class LocalForecastWeather(CoordinatorEntity[LocalForecastCoordinator], WeatherEntity):
+class LocalForecastWeather(LocalForecastEntity, WeatherEntity):
     """Local weather forecast entity."""
 
+    # Cards show the condition and the temperature; those publish at once,
+    # the rest (wind, humidity, pressure, attributes) at most every 5 min.
+    _publish_every = PUBLISH_INTERVAL_SECONDS
+    # The condition is the history worth keeping.  The numbers are the source
+    # sensors' (recorded there) or derived from them, and recording them stored
+    # a fresh ~700 B attribute row with nearly every state.
+    _unrecorded_attributes = frozenset(
+        {
+            ATTR_WEATHER_TEMPERATURE,
+            ATTR_WEATHER_APPARENT_TEMPERATURE,
+            ATTR_WEATHER_DEW_POINT,
+            ATTR_WEATHER_HUMIDITY,
+            ATTR_WEATHER_PRESSURE,
+            ATTR_WEATHER_WIND_BEARING,
+            ATTR_WEATHER_WIND_SPEED,
+            "pressure_trend",
+            "pressure_acceleration",
+            "front_warm",
+            "front_cold",
+            "front_occluded",
+            "dew_depression",
+            "wet_bulb",
+            "wind_force",
+            "wind_force_description",
+            "next_hour_condition",
+            "next_hour_precip_probability",
+            "precip_probability_6h",
+        }
+    )
     _attr_has_entity_name = True
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
@@ -61,9 +99,12 @@ class LocalForecastWeather(CoordinatorEntity[LocalForecastCoordinator], WeatherE
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Push both the state and any live forecast subscription."""
+        """Push every refresh to forecast subscriptions; the state as it is due."""
         self.coordinator.config_entry.async_create_task(self.hass, self.async_update_listeners(None), eager_start=False)
         super()._handle_coordinator_update()
+
+    def _publish_key(self) -> Hashable:
+        return (self.condition, self.native_temperature)
 
     # ------------------------------------------------------------------
     #  Current conditions

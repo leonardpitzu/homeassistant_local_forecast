@@ -7,7 +7,7 @@ is the same class; only its description differs.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from datetime import datetime
 import time
@@ -23,7 +23,6 @@ from homeassistant.const import UnitOfPressure, UnitOfRatio
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .classifiers import (
     BAROMETER_OPTIONS,
@@ -33,11 +32,13 @@ from .classifiers import (
     front_state,
     tendency_direction,
 )
+from .const import PUBLISH_INTERVAL_SECONDS
 from .coordinator import (
     ForecastResult,
     LocalForecastConfigEntry,
     LocalForecastCoordinator,
 )
+from .entity import LocalForecastEntity
 
 # HA condition string → human-readable label
 _CONDITION_LABELS: dict[str, str] = {
@@ -120,6 +121,9 @@ class LocalForecastSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[LocalForecastCoordinator, ForecastResult], StateType | datetime]
     icon_fn: Callable[[ForecastResult], str] | None = None
     attributes_fn: Callable[[ForecastResult], dict[str, Any]] | None = None
+    # Seconds between states when only ``publish_key_fn`` holds still (0 = every refresh).
+    publish_every: float = 0.0
+    publish_key_fn: Callable[[ForecastResult], Hashable] | None = None
 
 
 SENSORS: tuple[LocalForecastSensorEntityDescription, ...] = (
@@ -167,6 +171,8 @@ SENSORS: tuple[LocalForecastSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         value_fn=lambda c, d: _rounded(_tendency(c, d), 2),
+        # Drifts by 0.01 with the clock; the direction sensor carries the news.
+        publish_every=PUBLISH_INTERVAL_SECONDS,
     ),
     LocalForecastSensorEntityDescription(
         key="pressure_tendency_direction",
@@ -199,6 +205,9 @@ SENSORS: tuple[LocalForecastSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda _c, d: d.generated,
         attributes_fn=lambda d: {"forecast": d.hourly_dicts},
+        # A new issue goes out at once; in between, the hours only slide with the clock.
+        publish_every=PUBLISH_INTERVAL_SECONDS,
+        publish_key_fn=lambda d: d.issued,
     ),
     LocalForecastSensorEntityDescription(
         key="front",
@@ -224,7 +233,7 @@ async def async_setup_entry(
     async_add_entities(LocalForecastSensor(coordinator, description) for description in SENSORS)
 
 
-class LocalForecastSensor(CoordinatorEntity[LocalForecastCoordinator], SensorEntity):
+class LocalForecastSensor(LocalForecastEntity, SensorEntity):
     """A single value taken from the latest forecast run."""
 
     _attr_has_entity_name = True
@@ -241,6 +250,7 @@ class LocalForecastSensor(CoordinatorEntity[LocalForecastCoordinator], SensorEnt
         """Bind the sensor to its coordinator and description."""
         super().__init__(coordinator)
         self.entity_description = description
+        self._publish_every = description.publish_every
         entry_id = coordinator.config_entry.entry_id
         self._attr_unique_id = f"{entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
@@ -248,6 +258,12 @@ class LocalForecastSensor(CoordinatorEntity[LocalForecastCoordinator], SensorEnt
     @property
     def available(self) -> bool:
         return super().available and self.coordinator.data is not None
+
+    def _publish_key(self) -> Hashable:
+        key_fn = self.entity_description.publish_key_fn
+        if key_fn is None or (data := self.coordinator.data) is None:
+            return None
+        return key_fn(data)
 
     @property
     def native_value(self) -> StateType | datetime:
