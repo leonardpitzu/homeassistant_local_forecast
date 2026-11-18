@@ -2,7 +2,7 @@
 
 The forecast models were trained on exactly these numbers, computed from an
 hourly history of the station's own channels.  The training harness
-(``weather_lab/forecaster``) carries a vectorised twin of this file and a
+(``tools/forecaster``) carries a vectorised twin of this file and a
 parity test that holds the two together; change one, change both.
 
 History convention: ``hist[ch][-1]`` is the hour ending at the issue time,

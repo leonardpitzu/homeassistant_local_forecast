@@ -43,7 +43,7 @@ _HOUR = 3600
 
 
 # Icon thresholds, set on out-of-fold forecasts for 280 stations the models
-# never saw (weather_lab/forecaster/score.py).  Rain and cloud are frequency-
+# never saw (tools/forecaster/score.py).  Rain and cloud are frequency-
 # matched: the rainy / cloudy icon shows as often as rain (>= 0.2 mm measured)
 # or cloud happens, so the icons are neither too wet nor too dry.  Fog and
 # thunder cannot be placed in the right hour (about 1 in 4 fog icons and 1 in
