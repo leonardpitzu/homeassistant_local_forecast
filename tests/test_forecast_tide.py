@@ -18,13 +18,13 @@ from local_forecast.tide import (
     solar_hour,
 )
 
-BRASOV_LAT = 45.65
-BRASOV_LON = 25.60
+SITE_LAT = 47.0
+SITE_LON = 15.0
 W = 2 * math.pi
 START = 1_790_000_000.0
 
 
-def _station(days, *, gain, t_amp, lon=BRASOV_LON, seed=1, start=START, extra=None, spacing_s=3600.0):
+def _station(days, *, gain, t_amp, lon=SITE_LON, seed=1, start=START, extra=None, spacing_s=3600.0):
     """(ts, pressure, temperature, true tide) from a synthetic station.
 
     Pressure S1 is the temperature cycle, inverted and 2 h late, times ``gain``;
@@ -56,7 +56,7 @@ def _rms_error(model, samples):
 
 
 def _trained(days, **kw):
-    tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+    tide = LocalTide(SITE_LAT, SITE_LON)
     last = []
     for sample in _station(days, **kw):
         ts, p, t, _ = sample
@@ -103,9 +103,9 @@ class TestSolarHour:
 class TestPrior:
     def test_new_install_starts_from_the_global_semidiurnal_tide(self) -> None:
         """Nothing learned yet: S2 by Haurwitz, peaking at 10:00 solar."""
-        tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+        tide = LocalTide(SITE_LAT, SITE_LON)
         described = tide.describe(START)
-        assert math.isclose(described["s2_hpa"]["amplitude"], s2_amplitude(BRASOV_LAT), abs_tol=1e-3)
+        assert math.isclose(described["s2_hpa"]["amplitude"], s2_amplitude(SITE_LAT), abs_tol=1e-3)
         assert math.isclose(described["s2_hpa"]["peak_solar_hour"], 10.0, abs_tol=0.01)
         assert described["s1_hpa"]["amplitude"] == 0.0  # no temperature cycle seen yet
         assert described["learned_days"] == 0.0
@@ -118,7 +118,7 @@ class TestLearning:
         # Across seeds 0.08-0.16 hPa from the truth: the physics lands 0.05-0.11 and the
         # residual bins, with nothing real to learn here, carry some weather.  The prior is >0.4 off.
         assert _rms_error(tide, recent) < 0.2
-        assert _rms_error(LocalTide(BRASOV_LAT, BRASOV_LON), recent) > 0.4
+        assert _rms_error(LocalTide(SITE_LAT, SITE_LON), recent) > 0.4
         described = tide.describe(recent[-1][0])
         assert math.isclose(described["site_gain_hpa_per_k"], 0.12, rel_tol=0.25)
         assert math.isclose(described["trough_after_temperature_peak_h"], 2.0, abs_tol=0.75)
@@ -130,7 +130,7 @@ class TestLearning:
         def cycle(day):
             return 6.0 if day < 30 else 2.0
 
-        tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+        tide = LocalTide(SITE_LAT, SITE_LON)
         before = after = None
         for ts, p, t, _ in _station(34, gain=0.12, t_amp=cycle):
             tide.learn(ts, p, t)
@@ -141,7 +141,7 @@ class TestLearning:
 
     def test_adapts_to_a_move_with_no_reset(self) -> None:
         """A basin station moved to a plain: the site gain relearns on its own."""
-        tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+        tide = LocalTide(SITE_LAT, SITE_LON)
         for ts, p, t, _ in _station(30, gain=0.15, t_amp=6.0, seed=2):
             tide.learn(ts, p, t)
         recent = []
@@ -169,16 +169,25 @@ class TestResidual:
         assert min(range(24), key=residual.__getitem__) == 15
 
     def test_learns_at_the_live_sample_spacing(self) -> None:
-        """PressureHistory stores ~54 min apart at a 30 s refresh, ~55 min at 5 min."""
+        """PressureHistory stores ~54 min apart at a 30 s refresh, ~55 min at 5 min.
+
+        Off the whole hour one draw of weather scores anywhere from 0.6 to 0.97
+        of the physics alone, depending on the site; the mean of five stays under
+        0.82 at every site tried, so the bar is on the mean.
+        """
         for spacing in (54 * 60.0, 55 * 60.0):
-            tide, recent = _trained(60, gain=0.12, t_amp=6.0, extra=_sea_breeze, spacing_s=spacing)
-            assert _rms_error(tide, recent) < 0.85 * _rms_error(_PhysicsOnly(tide), recent)
-            residual = tide.describe(recent[-1][0])["residual_by_solar_hour_hpa"]
+            ratios = []
+            for seed in range(1, 6):
+                tide, recent = _trained(60, gain=0.12, t_amp=6.0, extra=_sea_breeze, spacing_s=spacing, seed=seed)
+                ratios.append(_rms_error(tide, recent) / _rms_error(_PhysicsOnly(tide), recent))
+                if seed == 1:
+                    residual = tide.describe(recent[-1][0])["residual_by_solar_hour_hpa"]
+            assert sum(ratios) / len(ratios) < 0.85
             assert all(residual)  # every solar hour learned
             assert min(range(24), key=residual.__getitem__) == 15
 
     def test_a_hole_in_the_day_pauses_it(self) -> None:
-        tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+        tide = LocalTide(SITE_LAT, SITE_LON)
         samples = list(_station(4, gain=0.12, t_amp=6.0, extra=_sea_breeze))
         for ts, p, t, _ in samples[:48]:
             tide.learn(ts, p, t)
@@ -200,7 +209,7 @@ class TestResidual:
         def residual_after(spike):
             recent = [list(r) for r in state["recent"]]
             recent[-12][1] += spike
-            tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+            tide = LocalTide(SITE_LAT, SITE_LON)
             tide.load({**state, "recent": recent})
             tide.learn(ts + 3600.0, p, t)
             return tide.dump()["residual"]
@@ -212,13 +221,13 @@ class TestResidual:
 class TestPersistence:
     def test_round_trip_keeps_what_was_learned(self) -> None:
         tide, recent = _trained(20, gain=0.12, t_amp=6.0)
-        restored = LocalTide(BRASOV_LAT, BRASOV_LON)
+        restored = LocalTide(SITE_LAT, SITE_LON)
         restored.load(tide.dump())
         for ts, *_ in recent:
             assert math.isclose(restored.hpa_at(ts), tide.hpa_at(ts), abs_tol=1e-9)
 
     def test_malformed_state_falls_back_to_the_prior(self) -> None:
-        prior = LocalTide(BRASOV_LAT, BRASOV_LON)
+        prior = LocalTide(SITE_LAT, SITE_LON)
         for junk in (
             None,
             [],
@@ -230,7 +239,7 @@ class TestPersistence:
             {"residual": ["x"] * 24, "residual_last": None},
             {"residual": [math.nan] * 24, "residual_last": None},
         ):
-            tide = LocalTide(BRASOV_LAT, BRASOV_LON)
+            tide = LocalTide(SITE_LAT, SITE_LON)
             tide.load(junk)
             assert tide.hpa_at(START) == prior.hpa_at(START)
 

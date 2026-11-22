@@ -13,14 +13,12 @@ per forecast range:
   daily high / low         an additive bias per day ahead
   rain day chance          a shift in log-odds per day ahead
 
-Tuned on 24 stations the models never saw, on four continents, plus a
-backyard station (forecaster harness, heldout.py recal): one replay per
-station and setting, a fresh install every January 1st.  The rates below are
-the ones that help on average and cost no station more than ~0.7 % (a faster
-temperature rate gained 0.2 % more on average but cost one station 1.6 %).
-Mean error change: temperature -5 to -3 % (backyard -10 to -4 %), dew point
--3 %, wind -3 to -4 % (backyard -80 %: its anemometer sees 40 % of an
-airport's wind), rain chance -1 % (backyard -3 to -4 %).  A single
+Tuned on 24 stations the models never saw, on four continents (forecaster
+harness, heldout.py recal): one replay per station and setting, a fresh
+install every January 1st.  The rates below are the ones that help on average
+and cost no station more than ~0.7 % (a faster temperature rate gained 0.2 %
+more on average but cost one station 1.6 %).  Mean error change: temperature
+-5 to -3 %, dew point -3 %, wind -3 to -4 %, rain chance -1 %.  A single
 temperature bias, without the time of day, made 7-24 h forecasts worse.
 
 Rates are the share of the gap closed per hour of verified forecasts in a

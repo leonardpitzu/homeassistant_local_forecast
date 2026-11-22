@@ -14,7 +14,7 @@ from local_forecast.model import DAILY_TARGETS, HOURLY_TARGETS, Model, ModelSet
 
 H = 3600
 NOW = 1_790_000_000 - 1_790_000_000 % H  # a whole hour
-LAT, LON, ELEV = 45.67, 25.60, 544.0
+LAT, LON, ELEV = 47.0, 15.0, 500.0
 FLAT_TIDE = lambda ts: 0.0  # noqa: E731
 
 

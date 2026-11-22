@@ -324,12 +324,12 @@ async def test_high_altitude_station_is_not_rejected(hass):
 
 @pytest.mark.parametrize("temperature", ["-10.0", "30.0"])
 async def test_qnh_uses_the_standard_atmosphere(hass, temperature):
-    """Brasov airport's QNH is matched to 0.3 hPa only when the live temperature stays out."""
-    _set(hass, "sensor.pressure", "957.0", "hPa")
+    """QNH reduces through the ICAO standard atmosphere, whatever the live temperature."""
+    _set(hass, "sensor.pressure", "955.0", "hPa")
     _set(hass, "sensor.temperature", temperature, "°C")
-    await _setup(hass, _entry(hass, **{CONF_ELEVATION: 544, CONF_PRESSURE_TYPE: PRESSURE_ABSOLUTE}))
+    await _setup(hass, _entry(hass, **{CONF_ELEVATION: 500, CONF_PRESSURE_TYPE: PRESSURE_ABSOLUTE}))
 
-    qnh = 957.0 * (1 - 0.0065 * 544 / 288.15) ** -5.257
+    qnh = 955.0 * (1 - 0.0065 * 500 / 288.15) ** -5.257
     assert hass.states.get(WEATHER).attributes["pressure"] == pytest.approx(qnh, abs=0.05)
 
 
@@ -485,26 +485,26 @@ async def test_a_failed_refresh_is_unavailable_at_once(hass, sensors):
 async def test_map_endpoint_is_gated_and_coarse(hass, sensors, hass_client_no_auth):
     """Disabled -> 404.  Enabled -> no exact home coordinates in the page."""
     await async_setup_component(hass, "http", {})
-    hass.config.latitude = 45.6431
-    hass.config.longitude = 25.5887
+    hass.config.latitude = 47.1234
+    hass.config.longitude = 15.4321
     await _setup(hass, _entry(hass, enable_map=True))
 
     client = await hass_client_no_auth()
     resp = await client.get("/api/local_forecast/map")
     assert resp.status == 200
     body = await resp.text()
-    assert "45.6431" not in body
-    assert "25.5887" not in body
+    assert "47.1234" not in body
+    assert "15.4321" not in body
     assert "unpkg.com" not in body
     assert "/local_forecast_static/leaflet.js" in body
-    assert f'"ringRadius": {_ring_radius(45.75)}' in body
+    assert f'"ringRadius": {_ring_radius(47.0)}' in body
 
     asset = await client.get("/local_forecast_static/leaflet.js")
     assert asset.status == 200
     assert "Leaflet" in await asset.text()
 
 
-@pytest.mark.parametrize("latitude,longitude", [(45.6431, 25.5887), (44.4268, 26.1025), (0.02, 0.02)])
+@pytest.mark.parametrize("latitude,longitude", [(47.1234, 15.4321), (-33.8765, 151.2109), (0.02, 0.02)])
 def test_home_ring_encloses_the_home_the_snapping_hid(latitude, longitude):
     """Snapping moves the centre off the house; the ring must still contain it.
 
@@ -589,7 +589,7 @@ async def test_setup_with_recorder_present(recorder_mock, hass, sensors):
 async def test_a_fresh_install_reads_the_recorder_as_live_readings(recorder_mock, hass, freezer):
     """Two hours recorded before the integration existed come back as if read live.
 
-    Calm readings (0 m/s at 0 degrees, as a Tempest reports a calm) must not pull
+    Calm readings (0 m/s at 0 degrees, as many stations report a calm) must not pull
     the direction north, and the dew point is each reading's, not the means'.
     """
     first = 1.79e9 - 1.79e9 % 3600  # the hour 10:00 covers 09:30-10:30
@@ -720,8 +720,8 @@ async def test_forecast_hours_are_continuous_and_complete(hass, sensors):
 
 
 async def test_hours_stay_an_hour_apart_when_the_clocks_change(hass, sensors, freezer):
-    """Clocks go back at 01:00 UTC on 25 Oct 2026 in Bucharest: no hour skipped or repeated."""
-    await hass.config.async_set_time_zone("Europe/Bucharest")
+    """Clocks go back at 01:00 UTC on 25 Oct 2026 in Helsinki: no hour skipped or repeated."""
+    await hass.config.async_set_time_zone("Europe/Helsinki")
     freezer.move_to(datetime(2026, 10, 24, 22, 10, tzinfo=dt_util.UTC))
     await _setup(hass, _entry(hass))
     result = await hass.services.async_call(
@@ -768,8 +768,8 @@ async def test_a_reload_saves_first(hass, sensors, hass_storage):
 
 
 async def test_rest_of_today_counts_real_hours_on_a_clock_change_day(hass, sensors, freezer):
-    """01:00 summer time on 25 Oct 2026 in Bucharest: 24 real hours to midnight, not 23."""
-    await hass.config.async_set_time_zone("Europe/Bucharest")
+    """01:00 summer time on 25 Oct 2026 in Helsinki: 24 real hours to midnight, not 23."""
+    await hass.config.async_set_time_zone("Europe/Helsinki")
     freezer.move_to(datetime(2026, 10, 24, 22, 40, tzinfo=dt_util.UTC))  # issue hour 22:00 UTC = 01:00 EEST
     forecaster = sys.modules["custom_components.local_forecast.forecast"].Forecaster
     seen = []

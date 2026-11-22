@@ -146,7 +146,7 @@ those slopes read as a tendency:
 
 | Wave | Cause | Behaviour |
 |---|---|---|
-| S1 (24 h) | Surface heating | Local and seasonal: 0.15 hPa in December, ~1 hPa in summer at a Brasov station; peaks before sunrise |
+| S1 (24 h) | Surface heating | Local and seasonal: follows the day's heating, strongest inland in summer |
 | S2 (12 h) | Global solar tide | $\approx 1.16\cos^3\varphi$ hPa, peaks near 10:00 and 22:00 solar time |
 | S3 (8 h) | Shape of the day | Long winter nights make the daily cycle non-sinusoidal |
 
@@ -170,24 +170,22 @@ Nothing is tuned to a place - the model learns the station it runs on:
 Scored hour by hour (each hour is predicted before the model may learn from
 it) at ten sites on four continents - Atlantic and Black Sea coast, plain,
 two alpine valleys, high plains, desert, the southern hemisphere; NOAA ISD
-2019-2023 - and on 6.2 years from three Brasov stations, the daily cycle left
-in the 3-hour tendency, averaged per calendar month:
+2019-2023 - the daily cycle left in the 3-hour tendency, averaged per calendar
+month:
 
-| Tide model | Leak, mean of 10 sites (hPa/h) | Brasov (hPa/h) |
-|---|---|---|
-| None | - | 0.183 |
-| Fixed climatology | 0.215 | 0.104 |
-| Learned, temperature-driven S1 + S2 + S3 | 0.049 | 0.029 |
-| **+ residual bins** | **0.033** | **0.020** |
+| Tide model | Leak, mean of 10 sites (hPa/h) |
+|---|---|
+| Fixed climatology | 0.215 |
+| Learned, temperature-driven S1 + S2 + S3 | 0.049 |
+| **+ residual bins** | **0.033** |
 
 The bins improve every one of the ten sites.  A fixed climatology is worst
 where it matters most: in the alpine valleys it leaves 0.43 hPa/h, the
 learned model 0.04.
 
-The same fit also learns much of a barometer's own thermal fault: over the
-spring one of those stations' sensors was failing with a fake 3 hPa daily
-swing, it cut the daily cycle left in the tendency from 0.68 to 0.15 hPa/h
-(those months are excluded from the table above).
+The same fit also learns much of a barometer's own thermal fault - a sensor
+whose reading drifts with its own temperature shows up as a daily cycle tied
+to the thermometer, which is exactly what S1 removes.
 
 The tide is removed from every trend (1-hour slope, acceleration, 3-hour
 tendency) and added back to the forecast pressure.  The pressure shown on
@@ -203,10 +201,10 @@ converts it to QNH through the ICAO standard atmosphere, exactly as airports do:
 $$P_{\text{QNH}} = P_{\text{QFE}} \left(1 - \frac{L \cdot h}{288.15}\right)^{-5.257}$$
 
 where $L = 0.0065$ K/m (ISA lapse rate) and $h$ is station elevation in metres.
-The live temperature is deliberately left out: at 544 m it would add
-0.24 hPa per degree, a fake ~3 hPa daily swing.  Against the nearest airport's
-QNH the standard reduction agrees to 0.28 hPa (its rounding); the
-live-temperature one scattered by 1.3 hPa.
+The live temperature is deliberately left out: at 500 m every degree of it
+would move the reduced pressure by about 0.2 hPa, so a 15-degree day would add
+a fake 3 hPa daily swing to the tendency.  The standard reduction is also what
+the airports' own QNH uses.
 
 ### Wet-bulb temperature
 
@@ -308,8 +306,8 @@ models.  Every day is reconciled with the hourly temperatures that fall on it,
 so the card never shows a high below one of its own hours.
 
 The models run in pure Python inside Home Assistant (`models/*.bin.gz`,
-`model.py`, trees held in typed arrays): once per hour, in an executor, about
-0.5 s on a Raspberry Pi.
+`model.py`, trees held in typed arrays): once per hour, in an executor, well
+under a second even on a small single-board computer.
 
 ### Training data
 
@@ -321,8 +319,8 @@ The models run in pure Python inside Home Assistant (`models/*.bin.gz`,
 
 Rain is a gauge everywhere: a wet hour, or a wet day, is at least 0.2 mm
 measured - the same thing a Home Assistant rain sensor reports.  Airports
-without a gauge count as stations without a rain sensor.  The author's own
-station (12 years) joins only the final training run and never a scored one.
+without a gauge count as stations without a rain sensor.  One private
+backyard station joins only the final training run and never a scored one.
 
 Any combination of sensors works: during training whole sensors (humidity,
 wind, wind direction, rain, solar) were hidden at random, so a missing sensor
@@ -364,38 +362,6 @@ and cannot be placed in the right hour from one station, so their icons show
 less often than they happen; a thunder day is predictable (AUC 0.84) and shows
 on the daily forecast.
 
-### At one backyard station, twelve years
-
-The final exam was the author's own station (Brasov, Romania, a 544 m basin):
-12.8 years of hourly records, 2014-2026, five sensor generations - scored with
-models trained WITHOUT it, every hour of the record as a forecast, the
-self-correction replayed exactly as it runs in Home Assistant and restarted
-every January 1st (a new install each year):
-
-| | 1-3 h | 4-6 h | 7-12 h | 13-24 h |
-|---|---|---|---|---|
-| Temperature (persistence) | 1.2 C (1.9) | 1.8 C (4.1) | 2.1 C (5.9) | 2.4 C (4.8) |
-| Dew point (persistence) | 0.9 C (0.9) | 1.3 C (1.7) | 1.6 C (2.2) | 2.0 C (2.4) |
-| Wind (persistence) | 0.4 m/s (0.4) | 0.4 m/s (0.5) | 0.5 m/s (0.6) | 0.5 m/s (0.6) |
-| Rain chance, skill vs climatology | +0.23 | +0.12 | +0.08 | +0.04 |
-
-| | Rest of today | Tomorrow | Day after |
-|---|---|---|---|
-| High (persistence / climatology) | 2.3 C (5.6 / -) | 3.7 C (4.4 / 5.1) | 4.3 C (5.1 / 5.1) |
-| Low (persistence / climatology) | 1.3 C (3.5 / -) | 1.8 C (2.3 / 2.9) | 2.2 C (2.8 / 2.9) |
-| Rain day, skill vs climatology | | +0.10 | +0.005 |
-
-This archive has no rain gauge - only 30-minute snapshots of a rain sensor -
-so its rain is a different measure from the gauges the models learned; the
-rain figures above are after the self-correction has adapted to it, which is
-exactly what it does with a real sensor in Home Assistant.  Two days out, rain
-is better than luck, but only just: one station sees about 100 km, and
-weather two days away is still 500 km upwind.
-
-Against 1.6.0 on the same hours: temperature +1 h 0.9 C vs 1.3 C, +12 h
-2.2 C vs 3.8 C; rain chance 1-12 h skill +0.12 vs -0.75 with an average of
-5 % against 5 % observed (1.6.0: 20 %); tomorrow's high 3.7 C vs 7.5 C.
-
 ### Self-correction
 
 The models learned airports and weather services.  A backyard station sits
@@ -413,12 +379,12 @@ fingerprint of the models it belongs to, is in the diagnostics download.
 Forecasts still waiting for their hour or day are saved too, so a restart
 (or a day that ends while Home Assistant is down) costs no verification.
 
-The learning rates were chosen on 24 held-out stations on four continents plus
-the backyard one, replaying each as a fresh install every year: they help on
-average and cost no station more than ~0.7 %.  Mean error change: temperature
--5 to -3 % (backyard -10 to -4 %), dew point -3 %, wind -3 to -4 % (backyard
--80 %: its anemometer sees 40 % of an airport's wind), rain chance -1 %
-(backyard -3 to -4 %).
+The learning rates were chosen on 24 held-out stations on four continents,
+replaying each as a fresh install every year: they help on average and cost no
+station more than ~0.7 %.  Mean error change: temperature -5 to -3 %, dew point
+-3 %, wind -3 to -4 %, rain chance -1 %.  A backyard station gains more, the
+further its siting is from an airport's: a sheltered anemometer, a thermometer
+in a hollow.
 
 ### History
 

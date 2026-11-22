@@ -2,8 +2,8 @@
 
 Surface pressure rises and falls every day for reasons that are not weather:
 
-  S1 (24 h)  surface heating.  Local and seasonal: 0.15 hPa in December and
-             ~1 hPa in summer at a Brasov station, peaking before sunrise.
+  S1 (24 h)  surface heating.  Local and seasonal: it follows the day's
+             heating and is strongest inland in summer.
   S2 (12 h)  the global solar tide, ~1.16 cos^3(lat) hPa, peaking ~10:00.
   S3 (8 h)   the shape long winter nights give the daily cycle.
 
@@ -22,10 +22,9 @@ place; the model learns the station it runs on:
     at zero, so the model begins as the physics alone.
 
 Scored causally at ten sites on four continents (2019-2023: coast, plain,
-alpine valley, high plains, desert, both hemispheres) and on 6.2 years at
-Brasov, the daily cycle left in the 3 h tendency averages 0.215 hPa/h under a
-fixed climatology, 0.049 with the physics alone and 0.033 with the bins; it
-improves at every site.
+alpine valley, high plains, desert, both hemispheres), the daily cycle left in
+the 3 h tendency averages 0.215 hPa/h under a fixed climatology, 0.049 with
+the physics alone and 0.033 with the bins; it improves at every site.
 
 Time is local solar time from longitude, never the timezone.  Pure Python.
 """

@@ -34,8 +34,8 @@ def test_equinox_noon_sun_stands_at_ninety_minus_latitude():
 
 
 def test_solar_noon_follows_longitude_not_the_timezone():
-    # 25.6 E: the sun is highest ~1 h 42 min before 12:00 UTC.
-    hour, *_ = solar(_ts(2026, 6, 1, 10, 18), 45.6, 25.6)
+    # 30 E: the sun is highest ~2 h before 12:00 UTC (and 2 min earlier on 1 June).
+    hour, *_ = solar(_ts(2026, 6, 1, 9, 58), 45.0, 30.0)
     assert hour == pytest.approx(12.0, abs=0.1)
 
 
@@ -57,7 +57,7 @@ def _history(hours: int, **channels: list[float]) -> dict[str, list[float]]:
 
 def test_minimal_station_gets_nan_not_errors():
     """Temperature and pressure only, one hour of history: every other input is NaN."""
-    f = base(_history(1, t=[12.0], p=[1015.0]), _ts(2026, 5, 1, 12), 45.6, 25.6, 544)
+    f = base(_history(1, t=[12.0], p=[1015.0]), _ts(2026, 5, 1, 12), 45.0, 15.0, 500)
     assert set(f) == set(BASE)
     assert f["t0"] == 12.0 and f["p0"] == 1015.0
     for k in ("td0", "rh0", "ws0", "wet0", "dt3", "tmean30", "pz30", "since", "rain24", "kc0", "kclast"):
@@ -66,24 +66,24 @@ def test_minimal_station_gets_nan_not_errors():
 
 def test_tendencies_use_the_tide_as_known_now():
     p = [1010.0] * 5
-    f = base(_history(5, t=[10.0] * 5, p=p), 1.8e9, 45.0, 25.0, 0, tide=lambda ts: (ts - 1.8e9) / 3600.0)
+    f = base(_history(5, t=[10.0] * 5, p=p), 1.8e9, 45.0, 15.0, 0, tide=lambda ts: (ts - 1.8e9) / 3600.0)
     # Raw pressure is flat; the tide fell 3 hPa over 3 h, so the weather rose 3.
     assert f["p0"] == 1010.0
     assert f["dp3"] == pytest.approx(-3.0)
 
 
 def test_rows_line_up_with_the_model_inputs():
-    f = base(_history(48, t=[10.0] * 48, p=[1012.0] * 48), 1.8e9, 45.0, 25.0, 300)
-    h = hourly_row(f, 1.8e9, 6, 45.0, 25.0)
-    d = daily_row(f, 1.8e9, 2, 5.0, 45.0, 25.0)
+    f = base(_history(48, t=[10.0] * 48, p=[1012.0] * 48), 1.8e9, 45.0, 15.0, 300)
+    h = hourly_row(f, 1.8e9, 6, 45.0, 15.0)
+    d = daily_row(f, 1.8e9, 2, 5.0, 45.0, 15.0)
     assert len(h) == len(HOURLY) and h[HOURLY.index("lead")] == 6.0
     assert len(d) == len(DAILY) and d[DAILY.index("hleft")] == 29.0 and d[DAILY.index("hspan")] == 24.0
 
 
 def test_rest_of_today_window():
     """Offset 0 starts now and runs to midnight."""
-    f = base(_history(24, t=[10.0] * 24, p=[1012.0] * 24), 1.8e9, 45.0, 25.0, 300)
-    d = daily_row(f, 1.8e9, 0, 7.0, 45.0, 25.0)
+    f = base(_history(24, t=[10.0] * 24, p=[1012.0] * 24), 1.8e9, 45.0, 15.0, 300)
+    d = daily_row(f, 1.8e9, 0, 7.0, 45.0, 15.0)
     assert (d[DAILY.index("dofs")], d[DAILY.index("hleft")], d[DAILY.index("hspan")]) == (0.0, 0.0, 7.0)
 
 
@@ -115,7 +115,7 @@ def test_hours_since_rain():
     wet[-8] = 1.0
     rain = [0.0] * 100
     rain[-8] = 2.5
-    f = base(_history(100, t=[5.0] * 100, p=[1000.0] * 100, wet=wet, rain=rain), 1.8e9, 45.0, 25.0, 0)
+    f = base(_history(100, t=[5.0] * 100, p=[1000.0] * 100, wet=wet, rain=rain), 1.8e9, 45.0, 15.0, 0)
     assert f["since"] == 7.0
     assert f["wet24"] == pytest.approx(1 / 24)
     assert f["rain24"] == pytest.approx(2.5)

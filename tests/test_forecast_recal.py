@@ -25,7 +25,7 @@ def test_learns_a_sensor_that_runs_warm_at_noon_only():
 
 
 def test_a_sheltered_anemometer_is_learned():
-    """A backyard sensor sees 40 % of the airport wind the models learned."""
+    """A sheltered anemometer sees far less wind than the airport masts the models learned."""
     r = Recalibrator()
     for _ in range(5000):
         r.learn_hourly("ws", 2, 3.0, 1.2, NOON)

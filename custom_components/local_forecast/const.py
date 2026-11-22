@@ -58,7 +58,7 @@ DEFAULT_ENABLE_MAP: Final = False
 LAPSE_RATE: Final = 0.0065  # K/m  (ISA tropospheric lapse rate)
 GRAVITY_EXPONENT: Final = 5.257  # g/(L·R) for barometric formula
 # QNH reduces through the ICAO standard atmosphere, never the live temperature:
-# at 544 m that would add 0.24 hPa per K, a fake ~3 hPa daily swing.
+# at 500 m that would move it by about 0.2 hPa per K, a fake ~3 hPa daily swing.
 ISA_SEA_LEVEL_TEMP_K: Final = 288.15
 
 # ---------------------------------------------------------------------------
@@ -177,16 +177,16 @@ MAP_MAX_ZOOM: Final = 9
 
 # EUMETView renders every tile live — ~0.5 s whatever its size — over HTTP/1.1
 # (six connections, no multiplexing) and throttles at 20 requests/s. So what a
-# viewport costs is the number of requests, not the pixels: measured over
-# Romania at zoom 6, Leaflet's 256 px grid takes 30 requests and 3.0 s where
-# 512 px tiles take 12 and 1.0 s. Requested at one image pixel per screen
-# pixel, because the imagery is coarser than the screen either way.
+# viewport costs is the number of requests, not the pixels: measured over a
+# country-sized view at zoom 6, Leaflet's 256 px grid takes 30 requests and
+# 3.0 s where 512 px tiles take 12 and 1.0 s. Requested at one image pixel per
+# screen pixel, because the imagery is coarser than the screen either way.
 MAP_TILE_SIZE: Final = 512
 
 # Past this zoom Leaflet upscales the tiles it already has instead of asking
-# for four times as many per level. Zoom 7 is ~0.9 km per screen pixel over
-# Romania, already finer than SEVIRI samples the disc, so the extra requests
-# would only enlarge pixels the satellite never resolved.
+# for four times as many per level. Zoom 7 is ~0.9 km per screen pixel at 45
+# degrees latitude, already finer than SEVIRI samples the disc, so the extra
+# requests would only enlarge pixels the satellite never resolved.
 MAP_MAX_NATIVE_ZOOM: Final = 7
 
 # GeoServer resamples with nearest-neighbour unless told otherwise, which turns
