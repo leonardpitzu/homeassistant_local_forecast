@@ -252,6 +252,25 @@ class Forecaster:
         issue = self.issue
         return issue is not None and "fog" in issue.leads and issue.leads["fog"][1] < HOURLY_ICONS.fog
 
+    def sky_now(self) -> str | None:
+        """The cloud model's next-hour sky, cut like the hourly icons: "clear", "partly" or "cloudy".
+
+        For the current condition when the station cannot see the sky (night,
+        dusk, no solar sensor).  Out of fold at 217 airports, sun below the
+        horizon, it is right 64 % of the time (3 classes) against 50 % for the
+        dew-point rule, better at 195 of them (tools/forecaster/sky_current.py).
+        None before the first issue.
+        """
+        issue = self.issue
+        if issue is None or "cloud" not in issue.leads:
+            return None
+        cloud = issue.leads["cloud"][1]
+        if cloud != cloud:  # NaN
+            return None
+        if cloud >= HOURLY_ICONS.cloudy:
+            return "cloudy"
+        return "partly" if cloud >= HOURLY_ICONS.partly else "clear"
+
     # ------------------------------------------------------------------
     #  Self-correction: verify what has been observed since
     # ------------------------------------------------------------------

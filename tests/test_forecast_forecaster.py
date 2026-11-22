@@ -324,6 +324,25 @@ def test_current_fog_needs_the_next_hour_fog_icon(models):
     assert not f.fog_unlikely()
 
 
+def test_current_sky_without_sunlight_is_the_next_hour_cloud_icon(models):
+    """Without sunlight "now" takes the cloud model's next hour, cut exactly like the hourly icon."""
+    f = _forecaster(models, Sensors(humidity=True, wind=True, wind_direction=True), _history())
+    cloud = f.issue.leads["cloud"]
+    for value, sky, icon in (
+        (HOURLY_ICONS.cloudy, "cloudy", "cloudy"),
+        (HOURLY_ICONS.partly, "partly", "partlycloudy"),
+        (HOURLY_ICONS.partly - 0.01, "clear", "clear-night"),
+    ):
+        cloud[1] = value
+        assert f.sky_now() == sky
+        assert condition(rain=0.0, thunder=0.0, fog=0.0, cloud=value, heavy=False, temperature=5.0,
+                         humidity=85.0, wind=0.5, daytime=False) == icon  # fmt: skip
+    cloud[1] = float("nan")
+    assert f.sky_now() is None
+    f.issue = None  # no models yet: the estimator's own sky stands
+    assert f.sky_now() is None
+
+
 @pytest.mark.parametrize(
     ("kw", "icon"),
     [

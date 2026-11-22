@@ -535,6 +535,41 @@ class TestCloudHysteresis:
         assert cond2 in ("sunny", "partlycloudy")
 
 
+class TestModelSky:
+    """Without sunlight the sky comes from the cloud model, not from humidity."""
+
+    @staticmethod
+    def _humid_night(rain=0.0):
+        est = StateEstimator()
+        base = time.time()
+        for i in range(10):
+            est.update(
+                _reading(ts=base + i * 60, pressure=1020.0, temp=2.0, humidity=85.0, wind=1.0, solar=0.0, rain=rain)
+            )
+        est.state.is_night = True
+        return est
+
+    def test_sees_sky_needs_sunlight_on_the_sensor(self):
+        est = self._humid_night()
+        assert not est.sees_sky(-20.0)
+        est.update(_reading(pressure=1020.0, temp=8.0, humidity=60.0, wind=1.0, solar=400.0, rain=0.0))
+        assert est.sees_sky(30.0)
+        assert not est.sees_sky(2.0)  # dusk: too little sun to read the sky
+
+    def test_clear_humid_night_follows_the_model(self):
+        est = self._humid_night()
+        assert HA_CONDITIONS[est.classify(-20.0)] == "cloudy"  # the dew-point rule: humid -> cloudy
+        assert HA_CONDITIONS[est.classify(-20.0, sky="clear")] == "clear-night"
+        assert HA_CONDITIONS[est.classify(-20.0, sky="partly")] == "partlycloudy"
+        assert HA_CONDITIONS[est.classify(-20.0, sky="cloudy")] == "cloudy"
+        est.state.is_night = False
+        assert HA_CONDITIONS[est.classify(-20.0, sky="clear")] == "sunny"
+
+    def test_rain_still_wins_over_the_model_sky(self):
+        est = self._humid_night(rain=3.0)
+        assert HA_CONDITIONS[est.classify(-20.0, sky="clear")] in ("rainy", "pouring", "snowy", "snowy-rainy")
+
+
 # ===================================================================
 #  Post-rain cloud memory
 # ===================================================================

@@ -27,7 +27,7 @@ calibrated guess.  The numbers are below.
 | Learned atmospheric tide | The daily pressure waves are learned at your station from its own barometer and thermometer - no location tuning, adapts to seasons and to a move |
 | Meteogram feed | Hourly-forecast sensor carrying the full 24h list as an attribute for chart cards - no MQTT publish/discovery workaround needed |
 | Kalman sensor smoothing | Per-channel 1-D filter, rejects spikes, seeds from the first reading (correct on restart, no warm-up ramp) |
-| Day/night awareness | Swaps sunny/clear-night from `sun.sun` entity |
+| Day/night awareness | Swaps sunny/clear-night from `sun.sun` entity; with no sunlight to measure (night, dusk, no solar sensor) the current sky comes from the cloud model |
 | Signal smoothing | Rain persistence, cloud hysteresis, post-rain cloud memory - no icon flicker |
 | Unit auto-conversion | Accepts hPa/inHg/kPa, C/F, m-s/km-h/mph/knots |
 | Pixel display ready | Condition maps directly to ESPHome icon names |
@@ -233,6 +233,19 @@ while the next hour says cloudy.  At the airports fog then shows 0.9 % of the
 time against 1.5 % observed, and is right 27 % of the time it shows.  The cost:
 only one real fog in seven is shown; the rest show as cloudy.  One station
 cannot see visibility, and saturated overcast looks the same as fog to it.
+
+### Sky without sunlight
+
+By day the current sky comes from the solar sensor: measured sunlight against
+the clear-sky value, blended with the dew-point depression.  At night, at dusk
+and on a station without a solar sensor there is no sunlight to measure, and
+the dew-point depression alone is a poor stand-in: clear nights cool until the
+air is nearly saturated, so it called them cloudy.  There the current sky is
+the cloud model's next hour, cut at the hourly icon thresholds, so "now" and
+the next hour agree.  Out of fold at 217 airports with the sun below the
+horizon it is right 64 % of the time (clear / partly cloudy / cloudy) against
+50 % for the dew-point rule, and better at 195 of the 217; by day without a
+solar sensor, 60 % against 50 %.  Rain, fog, wind and storm still come first.
 
 ### Frontal detection
 

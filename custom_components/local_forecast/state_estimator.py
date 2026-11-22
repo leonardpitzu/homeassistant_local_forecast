@@ -239,6 +239,15 @@ class StateEstimator:
         """Public accessor for the blended 0-1 cloud-fraction estimate."""
         return self._estimate_cloud_fraction(sun_elevation_deg)
 
+    def sees_sky(self, sun_elevation_deg: float = 90.0) -> bool:
+        """Whether the solar sensor has enough sunlight to measure the sky now.
+
+        Without it (night, dusk, no solar sensor) the only own signal is the
+        dew-point depression, and clear nights are humid: the caller should
+        then take the sky from the cloud model (``classify(sky=...)``).
+        """
+        return self._state.solar_radiation > 10.0 and sun_elevation_deg > 3.0
+
     # ------------------------------------------------------------------
     #  Classify current weather into one of 12 HA condition indices
     # ------------------------------------------------------------------
@@ -248,6 +257,7 @@ class StateEstimator:
         sun_elevation_deg: float = 90.0,
         *,
         cloud_fraction: float | None = None,
+        sky: str | None = None,
     ) -> int:
         """Return the state index that best describes current conditions.
 
@@ -260,6 +270,10 @@ class StateEstimator:
           6. Strong wind                 → windy
           7. Cloud cover                 → clear / partly cloudy / cloudy
           8. Day vs night                → sunny vs clear-night
+
+        ``sky`` ("clear" / "partly" / "cloudy") replaces step 7 when the
+        station cannot see the sky (``sees_sky`` is false): the cloud model's
+        next hour.  It changes once an hour, so it needs no hysteresis.
         """
         s = self._state
 
@@ -294,6 +308,14 @@ class StateEstimator:
             return S_WINDY
 
         # --- 7 & 8: Cloud cover + day/night (with hysteresis) ---
+        if sky in ("clear", "partly", "cloudy"):
+            # The cloud model's sky.  Kept as the hysteresis state, so the solar
+            # estimate starts from what was shown when the sun comes up.
+            self._prev_cloud_state = sky
+            if sky == "clear":
+                return S_CLEAR_NIGHT if s.is_night else S_CLEAR
+            return S_PARTLY_CLOUDY if sky == "partly" else S_CLOUDY
+
         # Reuse a precomputed base fraction when the caller already has one
         # (the weather entity needs the same value for its temperature model,
         # so computing it twice per tick is pure waste).
@@ -569,7 +591,7 @@ class StateEstimator:
 
         # --- Solar-based estimate (Beer-Lambert clear-sky model) ---
         solar_cloud: float | None = None
-        if sol > 10.0 and sun_elevation_deg > 3.0:
+        if self.sees_sky(sun_elevation_deg):
             el_rad = math.radians(sun_elevation_deg)
             air_mass = 1.0 / math.sin(el_rad)
             # I_clear = S₀ × τ^(AM^0.678) × sin(α)

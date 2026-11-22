@@ -803,7 +803,12 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
         s.is_night = sun.state == "below_horizon" if sun is not None else sun_el < -0.833
 
         cloud = self._estimator.cloud_fraction(sun_el)
-        current_idx = self._estimator.classify(sun_el, cloud_fraction=cloud)
+        # Without sunlight on a solar sensor the station can only guess the sky
+        # from humidity, and clear nights are humid: take the cloud model's next hour.
+        sky = None
+        if self.forecaster is not None and not self._estimator.sees_sky(sun_el):
+            sky = self.forecaster.sky_now()
+        current_idx = self._estimator.classify(sun_el, cloud_fraction=cloud, sky=sky)
         if current_idx == S_FOG and self.forecaster is not None and self.forecaster.fog_unlikely():
             current_idx = S_CLOUDY
 
