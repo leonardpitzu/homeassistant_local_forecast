@@ -13,7 +13,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
-import voluptuous as vol
+import probatio as vol
 
 from .const import (
     CONF_ELEVATION,

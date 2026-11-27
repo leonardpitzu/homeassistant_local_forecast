@@ -21,10 +21,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - run: pip install ruff
+      - name: Install ruff (the version pinned in requirements_test.txt)
+        run: pip install "$(grep '^ruff==' requirements_test.txt)"
       - name: Check for errors
         run: ruff check .
 
@@ -34,14 +35,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
           cache: pip
           cache-dependency-path: requirements_test.txt
       - name: Install test dependencies
-        # pytest-homeassistant-custom-component pins the matching core; a
-        # second, unpinned `pip install homeassistant` would fight it.
+        # pytest-homeassistant pins the matching core; a second, unpinned
+        # `pip install homeassistant` would fight it.
         run: pip install -r requirements_test.txt
       - name: Run tests
         run: pytest tests/ -v --cov=custom_components/local_forecast --cov-report=term-missing

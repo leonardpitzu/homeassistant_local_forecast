@@ -169,7 +169,7 @@ class Recalibrator:
             logit = [float(x) for x in data["logit"]]
             day_shift = {k: [float(x) for x in data["day_shift"][k]] for k in ("tmax", "tmin")}
             day_logit = [float(x) for x in data["day_logit"]]
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             return
         if any(len(rows) != n or any(len(r) != DAY_PARTS for r in rows) for rows in shift.values()):
             return

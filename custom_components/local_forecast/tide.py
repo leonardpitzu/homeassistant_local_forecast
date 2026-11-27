@@ -158,7 +158,7 @@ class _Fit:
             b = [float(v) for v in data["b"]]
             last = None if data["last"] is None else float(data["last"])
             evidence = float(data["evidence"])
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             return
         n = len(self._prior)
         values = [*b, *(v for row in a for v in row), evidence, 0.0 if last is None else last]
@@ -294,7 +294,7 @@ class LocalTide:
             residual = [float(v) for v in data["residual"]]
             last = data["residual_last"]
             last = None if last is None else float(last)
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             pass
         else:
             if len(residual) == 24 and all(map(math.isfinite, residual)) and (last is None or math.isfinite(last)):
@@ -302,7 +302,7 @@ class LocalTide:
         for item in data.get("recent") or []:
             try:
                 ts, p, t = (float(v) for v in item)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if math.isfinite(ts) and math.isfinite(p) and math.isfinite(t):
                 self._recent.append((ts, p, t))

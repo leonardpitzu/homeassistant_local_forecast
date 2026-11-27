@@ -512,7 +512,7 @@ class Forecaster:
                     verified_to=verified_to,
                     solar_hours=solar_hours,
                 )
-            except (KeyError, TypeError, ValueError, AttributeError):
+            except KeyError, TypeError, ValueError, AttributeError:
                 continue
             n = LEADS + 1
             if (
@@ -528,7 +528,7 @@ class Forecaster:
                 date, offset, t0, *vals = row
                 key = (int(date), int(offset))
                 snap = (_float(t0), dict(zip(_VERIFIED_DAILY, map(_float, vals), strict=True)))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             if key[1] in (1, 2) and snap[0] == snap[0]:
                 self._day_snaps[key] = snap

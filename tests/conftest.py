@@ -10,8 +10,6 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, os.path.join(str(REPO_ROOT), "custom_components"))
 
-pytest_plugins = "pytest_homeassistant_custom_component"
-
 
 @pytest.fixture
 def hass_config_dir(hass_tmp_config_dir: str) -> str:

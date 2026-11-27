@@ -248,7 +248,7 @@ class HourlyHistory:
                         b.restore(key, float(val), max(1, counts[i]) if counts else 1)
                 b.extremes(None if hi is None else float(hi), None if lo is None else float(lo))
                 self._bins[int(h)] = b
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
 
 
@@ -271,6 +271,6 @@ def _counts(row: list[Any]) -> list[int] | None:
         return None
     try:
         counts = [int(n) for n in row[11]]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return counts if len(counts) == len(_SAVED) else None

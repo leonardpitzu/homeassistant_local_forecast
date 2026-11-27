@@ -437,7 +437,7 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
             for row in rows.get(self._config[key], []):
                 try:
                     ts = float(row["lu"])
-                except (KeyError, TypeError, ValueError):
+                except KeyError, TypeError, ValueError:
                     continue
                 out.append((ts, self._parse(row.get("s"), units.get(key), key)))
             out.sort(key=lambda item: item[0])
@@ -673,7 +673,7 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
         """Parse a state string into a validated value in canonical units."""
         try:
             val = float(raw)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return None
 
         if config_key == CONF_RAIN_RATE_SENSOR and unit and unit not in RAIN_RATE_UNITS:
@@ -684,7 +684,7 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
             if unit != target and unit in cls.VALID_UNITS:
                 try:
                     val = cls.convert(val, unit, target)
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return None
 
         # Reject physically impossible values after conversion.  The pressure
@@ -952,7 +952,7 @@ class LocalForecastCoordinator(DataUpdateCoordinator[ForecastResult | None]):
             try:
                 if (elevation := sun.attributes.get("elevation")) is not None:
                     return float(elevation)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 pass
         return 45.0  # fallback: assume mid-sky
 

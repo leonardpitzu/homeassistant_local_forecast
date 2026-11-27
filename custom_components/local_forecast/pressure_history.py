@@ -132,7 +132,7 @@ class PressureHistory:
         for item in samples:
             try:
                 ts, p = float(item[0]), float(item[1])
-            except (TypeError, ValueError, IndexError):
+            except TypeError, ValueError, IndexError:
                 continue
             if math.isfinite(ts) and math.isfinite(p):
                 combined.append((ts, p))

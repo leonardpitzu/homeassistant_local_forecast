@@ -573,7 +573,7 @@ aspect_ratio: 75%
 
 **Manual**
 
-Copy `custom_components/local_weather_forecast/` into your HA `config/custom_components/` directory and restart.
+Copy `custom_components/local_forecast/` into your HA `config/custom_components/` directory and restart.
 
 ### Configuration
 

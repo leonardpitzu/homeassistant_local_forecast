@@ -11,7 +11,7 @@ DOMAIN: Final = "local_forecast"
 
 # Everything the integration keeps outside a config entry lives behind this one
 # typed key: the map gate plus the shared EUMETView frame-time cache.
-DATA_MAP: HassKey["MapState"] = HassKey(f"{DOMAIN}_map")
+DATA_MAP: HassKey[MapState] = HassKey(f"{DOMAIN}_map")
 
 # Persisted sea-level pressure buffer.
 STORAGE_VERSION: Final = 1
