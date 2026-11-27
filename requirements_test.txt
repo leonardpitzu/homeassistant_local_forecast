@@ -2,6 +2,6 @@
 defusedxml>=0.7.1  # hardened XML parsing for the EUMETView capabilities feed
 pytest-cov>=6.0.0
 pytest-timeout>=2.3.0  # timeout for hanging tests
-# Home Assistant core's own test plugin, versioned like Home Assistant: 2026.12.0 once released, its beta until then
-pytest-homeassistant>=2026.12.0b2,<=2026.12.0
+# Home Assistant core's own test plugin, versioned like Home Assistant; matches hacs.json's minimum
+pytest-homeassistant==2026.12.0
 ruff==0.17.6
