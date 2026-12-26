@@ -1,10 +1,10 @@
 # Declared in manifest.json; not a Home Assistant core dependency
 defusedxml>=0.7.1  # hardened XML parsing for the EUMETView capabilities feed
-pytest-cov>=6.0.0
-pytest-timeout>=2.3.0  # timeout for hanging tests
+pytest-cov>=7.1.0
+pytest-timeout>=2.4.0  # timeout for hanging tests
 # Home Assistant core's own test plugin, versioned like Home Assistant; matches hacs.json's minimum
 pytest-homeassistant==2026.12.0
 # The plugin patches habluetooth internals but leaves it unpinned; this is the
 # version Home Assistant 2026.12.0 pins (habluetooth 10 dropped util.recover_adapter)
 habluetooth==7.2.1
-ruff==0.17.6
+ruff==0.17.8
