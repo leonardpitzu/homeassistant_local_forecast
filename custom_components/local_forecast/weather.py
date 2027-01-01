@@ -12,16 +12,10 @@ from datetime import datetime
 import logging
 
 from homeassistant.components.weather import (
-    ATTR_WEATHER_APPARENT_TEMPERATURE,
-    ATTR_WEATHER_DEW_POINT,
-    ATTR_WEATHER_HUMIDITY,
-    ATTR_WEATHER_PRESSURE,
-    ATTR_WEATHER_TEMPERATURE,
-    ATTR_WEATHER_WIND_BEARING,
-    ATTR_WEATHER_WIND_SPEED,
     Forecast,
     WeatherEntity,
     WeatherEntityFeature,
+    WeatherEntityStateAttribute,
 )
 from homeassistant.const import UnitOfPressure, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
@@ -59,13 +53,13 @@ class LocalForecastWeather(LocalForecastEntity, WeatherEntity):
     # a fresh ~700 B attribute row with nearly every state.
     _unrecorded_attributes = frozenset(
         {
-            ATTR_WEATHER_TEMPERATURE,
-            ATTR_WEATHER_APPARENT_TEMPERATURE,
-            ATTR_WEATHER_DEW_POINT,
-            ATTR_WEATHER_HUMIDITY,
-            ATTR_WEATHER_PRESSURE,
-            ATTR_WEATHER_WIND_BEARING,
-            ATTR_WEATHER_WIND_SPEED,
+            WeatherEntityStateAttribute.TEMPERATURE,
+            WeatherEntityStateAttribute.APPARENT_TEMPERATURE,
+            WeatherEntityStateAttribute.DEW_POINT,
+            WeatherEntityStateAttribute.HUMIDITY,
+            WeatherEntityStateAttribute.PRESSURE,
+            WeatherEntityStateAttribute.WIND_BEARING,
+            WeatherEntityStateAttribute.WIND_SPEED,
             "pressure_trend",
             "pressure_acceleration",
             "front_warm",
